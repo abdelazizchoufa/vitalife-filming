@@ -1,0 +1,111 @@
+﻿FILMING CT VITALIFE - INSTALLATION SUR LE PC MANIP
+===================================================
+
+Ce dossier contient TOUT : le programme, Python, le serveur de reception
+d'images (Orthanc), le correcteur, le pilote de la Konica. Aucune connexion
+Internet n'est necessaire. Aucune donnee patient n'est dans ce dossier.
+
+
+AVANT DE COMMENCER
+------------------
+- PC sous Windows 10 ou 11 (64 bits), branche au reseau du centre (cable conseille).
+- Se connecter avec le compte Windows qui sera utilise au poste manip
+  (de preference un compte administrateur ; sinon Windows demandera le mot de passe admin).
+- Avoir sous la main : un compte BMVie (lecture suffit).
+
+
+1. INSTALLER
+------------
+1. Copier ce dossier sur le PC (ou le laisser sur la cle).
+2. Double-cliquer sur INSTALLER.cmd, accepter la demande de Windows.
+3. Repondre aux questions (la valeur entre crochets est proposee : Entree = l'accepter) :
+     - IP de ce PC        : voir point 2 ci-dessous
+     - IP du scanner      : 192.168.1.213
+     - API BMVie          : http://192.168.1.222/api + utilisateur + mot de passe
+     - IP de la Konica    : 192.168.1.240
+4. A la fin, la verification affiche [ OK ] ou [ KO ] pour chaque point.
+   Le programme est installe dans C:\VitalifeFilming et demarre tout seul
+   a chaque ouverture de session. Raccourci « Filming CT » sur le bureau.
+
+
+2. L'ADRESSE IP DU PC MANIP (important)
+---------------------------------------
+Le scanner envoie les images a une adresse IP precise : celle du PC manip
+ne doit JAMAIS changer. Deux facons de la fixer :
+
+  a) Recommande : reservation DHCP dans la box / le routeur du centre.
+     Dans l'interface de la box : DHCP > Reservation (ou "bail statique"),
+     associer l'adresse MAC du PC a une IP (ex. 192.168.1.50).
+     L'adresse MAC s'affiche avec : ipconfig /all  (ligne "Adresse physique").
+
+  b) Sinon : l'installateur propose « Fixer l'adresse IP dans Windows ».
+     Choisir une adresse LIBRE, en dehors de la plage distribuee par la box
+     (l'installateur verifie qu'aucun appareil ne repond deja a cette adresse).
+
+Pour changer plus tard : relancer C:\VitalifeFilming\installation\configurer.ps1
+(clic droit > Executer avec PowerShell, en administrateur), puis regler le scanner.
+
+
+3. REGLER LE SCANNER (a faire par l'ingenieur ou le manipulateur habilite)
+--------------------------------------------------------------------------
+L'installateur affiche a la fin les valeurs exactes. Sur la console MinFound,
+AJOUTER (ne rien supprimer, BMPACS / Myrian restent comme avant) :
+
+  - Destination DICOM (envoi des images / "Store") :
+        AE Title : VITAFILM     IP : <IP du PC manip>     Port : 11112
+  - Imprimante DICOM (impression des films / "Print") :
+        AE Title : VITAFILM     IP : <IP du PC manip>     Port : 11120
+
+Tester avec le bouton "Echo" / "Verify" de la console : il doit reussir.
+Si le PC manip change d'IP, ces deux destinations doivent etre corrigees.
+
+
+4. L'IMPRIMANTE A3 (Konica bizhub C251i)
+----------------------------------------
+L'installateur cree la file « Konica LIVRET A3 » (pilote KONICA MINOLTA
+Universal PCL, port IP 192.168.1.240). Le programme regle lui-meme a chaque
+impression : A3, paysage, recto-verso bord court, 600 dpi.
+A verifier une fois :
+  - Panneau de configuration > Peripheriques et imprimantes > Konica LIVRET A3 >
+    Proprietes de l'imprimante > onglet "Configurer" : cliquer
+    "Obtenir les parametres" (le pilote detecte l'unite recto-verso et les bacs).
+  - Un bac contient du papier A3.
+Puis imprimer un livret d'essai depuis le programme : la mise en page et le
+contraste sont les memes que sur l'ancien PC (gamma 1.5).
+
+
+OUVRIR / FERMER LE LOGICIEL
+---------------------------
+- Ouvrir : double-clic sur « Filming CT » (bureau). Fermer la fenetre du
+  navigateur ne coupe rien : la reception du scanner continue en arriere-plan.
+- Le logiciel demarre tout seul a l'ouverture de session Windows.
+- « Démarrer Filming » : relance ce qui serait arrete, puis ouvre la page.
+- « Arrêter Filming » : coupe TOUT (le scanner ne peut plus envoyer).
+  A utiliser seulement pour une maintenance ; sinon le laisser tourner.
+
+
+5. METTRE A JOUR PLUS TARD
+--------------------------
+Relancer INSTALLER.cmd depuis un nouveau dossier d'installation :
+le programme est remplace, les donnees, reglages et identifiants sont gardes.
+
+
+6. EN CAS DE PROBLEME
+---------------------
+- Verification : clic droit sur C:\VitalifeFilming\installation\verifier.ps1 >
+  Executer avec PowerShell. Chaque [ KO ] indique quoi faire.
+- Le bandeau rouge dans l'application signale aussi un service arrete
+  ou un disque presque plein.
+- Les services : Planificateur de taches > « Vitalife Filming - ... ».
+
+IMAGES CIBLEES DEPUIS MYRIAN
+----------------------------
+1. Dans Myrian (fait par vous ou l'administrateur de Myrian), ajouter une destination DICOM :
+      Nom / AE Title : VITAFILM     Adresse : 192.168.1.148     Port : 11112
+2. Sur ce PC, relancer "configurer" (INSTALLER.cmd) et donner l'adresse IP de Myrian :
+   le pare-feu s'ouvre pour cette adresse seulement.
+3. Le radiologue selectionne ses images (ou ses images cles) et les envoie vers VITAFILM.
+   Elles doivent appartenir au meme examen (meme StudyInstanceUID).
+4. Dans l'ecran du compte rendu, la zone "Images Myrian" apparait :
+   cocher / deplacer / choisir la fenetre, 1 ou 4 images par page, avant ou apres les films.
+Les images d'origine ne sont jamais modifiees.

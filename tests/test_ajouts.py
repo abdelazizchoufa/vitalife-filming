@@ -1,0 +1,177 @@
+"""Images ciblees envoyees par Myrian : reconnaissance, images cles (KO), livret.
+Donnees DICOM synthetiques uniquement."""
+import dataclasses
+import time
+
+import numpy as np
+import pydicom
+from PIL import Image
+from pydicom.dataset import Dataset, FileMetaDataset
+from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+from pynetdicom import AE
+from pynetdicom.sop_class import KeyObjectSelectionDocumentStorage, SecondaryCaptureImageStorage
+
+from filming import ajouts, livret
+from filming.suivi import Suivi
+from outils import envoi, synth
+
+from conftest import PORT_DICOM_TEST, attendre_stable
+
+H = "127.0.0.1"
+AET_MYRIAN = "TEST_MYRIAN"
+
+
+# --- unitaires ------------------------------------------------------------------
+
+def test_origine(cfg_test):
+    c = dataclasses.replace(cfg_test, scanner_ip="192.168.1.213", myrian_ip="192.168.1.50", myrian_aet="MYRIAN")
+    assert ajouts.origine(c, {"RemoteIP": "192.168.1.213", "RemoteAET": "CT"}, "CT") == "scanner"
+    assert ajouts.origine(c, {"RemoteIP": "192.168.1.50", "RemoteAET": "X"}, "CT") == "ajout"
+    assert ajouts.origine(c, {"RemoteIP": "10.0.0.9", "RemoteAET": "MYRIAN"}, "SC") == "ajout"
+    assert ajouts.origine(c, {"RemoteIP": "192.168.1.77", "RemoteAET": "AUTRE"}, "SC") == "ajout"
+    assert ajouts.origine(c, {"RemoteIP": "127.0.0.1", "RemoteAET": "SIMU_CT"}, "CT") == "scanner"
+    assert ajouts.origine(c, {}, "KO") == "ajout"
+
+
+def test_references_ko_ordre_sans_doublon():
+    t = {"ContentSequence": [
+        {"ReferencedSOPSequence": [{"ReferencedSOPInstanceUID": "1.2.3"}]},
+        {"ReferencedSOPSequence": [{"ReferencedSOPInstanceUID": "1.2.4"}]},
+        {"ReferencedSOPSequence": [{"ReferencedSOPInstanceUID": "1.2.3"}]}]}
+    assert ajouts.references_ko(t) == ["1.2.3", "1.2.4"]
+
+
+def test_composer_4_par_page():
+    ims = [Image.new("L", (512, 512), 200) for _ in range(5)]
+    pages = ajouts.composer(ims, 4)
+    assert len(pages) == 2 and pages[0].size == (1700, 2400)
+    assert ajouts.composer(ims, 1) == ims
+
+
+def test_livret_avec_page_en_memoire(suivi_test):
+    ex = {"study_uid": "1.2", "patient_nom": "TEST^LIVRET", "patient_id": "1248099"}
+    pdf = livret.lecture(suivi_test.base, ex, None, [Image.new("RGB", (800, 600), "gray")],
+                         suivi_test.cfg.centre, False)
+    assert pdf.startswith(b"%PDF") and len(pdf) > 1000
+
+
+# --- integration (Orthanc de test) -------------------------------------------
+
+def _meta(ds, sop_class):
+    ds.file_meta = FileMetaDataset()
+    ds.file_meta.MediaStorageSOPClassUID = sop_class
+    ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+    ds.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    return ds
+
+
+def _capture(ct: Dataset) -> Dataset:
+    ds = Dataset()
+    for k in ("PatientName", "PatientID", "PatientBirthDate", "PatientSex", "StudyInstanceUID", "StudyDate"):
+        setattr(ds, k, getattr(ct, k, ""))
+    ds.SOPClassUID = SecondaryCaptureImageStorage
+    ds.SOPInstanceUID = generate_uid()
+    ds.SeriesInstanceUID = generate_uid()
+    ds.Modality, ds.SeriesNumber, ds.InstanceNumber = "SC", 900, 1
+    ds.Rows, ds.Columns, ds.SamplesPerPixel, ds.PlanarConfiguration = 64, 96, 3, 0
+    ds.PhotometricInterpretation, ds.BitsAllocated, ds.BitsStored, ds.HighBit = "RGB", 8, 8, 7
+    ds.PixelRepresentation = 0
+    a = np.zeros((64, 96, 3), np.uint8); a[..., 0] = 220
+    ds.PixelData = a.tobytes()
+    return _meta(ds, SecondaryCaptureImageStorage)
+
+
+def _ko(ct: Dataset, refs: list[Dataset]) -> Dataset:
+    ds = Dataset()
+    for k in ("PatientName", "PatientID", "PatientBirthDate", "PatientSex", "StudyInstanceUID", "StudyDate"):
+        setattr(ds, k, getattr(ct, k, ""))
+    ds.SOPClassUID = KeyObjectSelectionDocumentStorage
+    ds.SOPInstanceUID = generate_uid()
+    ds.SeriesInstanceUID = generate_uid()
+    ds.Modality, ds.SeriesNumber, ds.InstanceNumber = "KO", 901, 1
+    ds.ValueType = "CONTAINER"
+    items = []
+    for r in refs:
+        ref = Dataset(); ref.ReferencedSOPClassUID = r.SOPClassUID; ref.ReferencedSOPInstanceUID = r.SOPInstanceUID
+        it = Dataset(); it.RelationshipType = "CONTAINS"; it.ValueType = "IMAGE"; it.ReferencedSOPSequence = [ref]
+        items.append(it)
+    ds.ContentSequence = items
+    return _meta(ds, KeyObjectSelectionDocumentStorage)
+
+
+def _envoyer_myrian(datasets):
+    ae = AE(ae_title=AET_MYRIAN)
+    ae.add_requested_context(SecondaryCaptureImageStorage, ExplicitVRLittleEndian)
+    ae.add_requested_context(KeyObjectSelectionDocumentStorage, ExplicitVRLittleEndian)
+    a = ae.associate(H, PORT_DICOM_TEST, ae_title="VITAFILM")
+    assert a.is_established
+    try:
+        for ds in datasets:
+            st = a.send_c_store(ds)
+            assert st and st.Status == 0, hex(st.Status) if st else None
+    finally:
+        a.release()
+
+
+def test_images_myrian_ajoutees_au_dossier(cfg_test, orthanc_test, suivi_test):
+    cfg = dataclasses.replace(cfg_test, myrian_aet=AET_MYRIAN)
+    suivi = Suivi(cfg, orthanc_test, suivi_test.base)
+    ex = synth.cerebral(nom="TEST^MYRIAN", pid="1248077")
+    cts = synth.generer(ex)
+    envoi.envoyer(cts, H, PORT_DICOM_TEST)
+    e = attendre_stable(suivi, ex.study_uid)
+    n_scanner, comp = e["nb_images"], e["completude"]
+
+    axiales = [d for d in cts if getattr(d, "ImageType", [""])[-1:] != ["LOCALIZER"]]
+    _envoyer_myrian([_capture(cts[0]), _ko(cts[0], [axiales[10], axiales[20]])])
+    fin = time.monotonic() + 40
+    while time.monotonic() < fin:
+        suivi.tick()
+        if len(suivi.base.ajouts(ex.study_uid)) >= 3:
+            break
+        time.sleep(0.5)
+    aj = suivi.base.ajouts(ex.study_uid)
+    assert sorted(a["source"] for a in aj) == ["image", "image_cle", "image_cle"]
+    e2 = suivi.base.examen(ex.study_uid)
+    # les series Myrian ne faussent ni le compte des coupes ni la completude
+    assert e2["nb_images"] == n_scanner and e2["completude"] == comp
+    assert len(e2["series"]) == len({d.SeriesInstanceUID for d in cts})
+
+    # rendu : capture couleur conservee, image cle fenetree en niveaux de gris
+    rendus = {a["source"]: ajouts.rendre(orthanc_test, a["instance_id"], "molles") for a in aj}
+    assert rendus["image"].mode == "RGB" and rendus["image"].getpixel((5, 5))[0] > 200
+    assert rendus["image_cle"].mode == "L"
+
+    # renvoi des memes images : aucun doublon
+    assert suivi.base.ajouter_images(ex.study_uid, [{"instance_id": aj[0]["instance_id"]}]) == 0
+
+
+def test_api_livret_avec_images_myrian(cfg_test, orthanc_test, suivi_test):
+    from fastapi.testclient import TestClient
+    from filming.main import creer_app
+    ex = next(e for e in suivi_test.base.examens(500) if e["patient_nom"] == "TEST MYRIAN")
+    uid = ex["study_uid"]
+    app = creer_app(dataclasses.replace(cfg_test, myrian_aet=AET_MYRIAN), demarrer_suivi=False)
+    with TestClient(app) as c:
+        j = c.get(f"/api/examens/{uid}/ajouts").json()
+        assert len(j["images"]) == 3 and j["mise"] == {"par_page": 1, "placement": "avant"}
+        assert c.get(f"/api/ajouts/{j['images'][0]['id']}/vignette.png").status_code == 200
+        # aucun film : le livret se fait avec les seules images Myrian, 4 par page
+        imgs = [{"id": a["id"], "exclu": False, "fenetre": "cerveau"} for a in reversed(j["images"])]
+        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": {"par_page": 4, "placement": "apres"}})
+        assert r.status_code == 200 and r.json()["images"][0]["id"] == imgs[0]["id"]
+        p = c.get(f"/api/examens/{uid}/livret/plan").json()
+        assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_ajouts"] == 1 and p["pages"] % 4 == 0
+        pdf = c.get(f"/api/examens/{uid}/livret.pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+        # liste incomplete ou fenetre inconnue : refus
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs[:1]}).status_code == 400
+        imgs[0]["fenetre"] = "rouge"
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs}).status_code == 400
+        # regle un seul examen : une image d'un autre examen glissee dans le dossier est refusee
+        ex2 = synth.cerebral(nom="TEST^AUTRE", pid="1248078")
+        envoi.envoyer(synth.generer(ex2), H, PORT_DICOM_TEST)
+        autre = attendre_stable(suivi_test, ex2.study_uid)
+        inst = orthanc_test.get(f"/studies/{autre['orthanc_id']}/instances")[0]["ID"]
+        suivi_test.base.ajouter_images(uid, [{"instance_id": inst, "source": "image"}])
+        assert c.get(f"/api/examens/{uid}/livret.pdf").status_code == 409

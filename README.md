@@ -1,0 +1,67 @@
+# Filming CT - CDM Vitalife
+
+Application locale : reçoit les examens du scanner, prépare les planches et le livret A3.
+**Phases 1 (réception) et 2 (planches et PDF) terminées.** Suivantes : livret A3, MPR, production.
+
+## Schéma
+
+Scanner CT → PC manip (Orthanc VITAFILM + application web) → Konica « LIVRET A3 »
+PC radiologue → navigateur vers le PC manip (phase 3).
+
+## Lancer (développement)
+
+```powershell
+.\scripts\lancer_orthanc.ps1    # réception DICOM, AET VITAFILM, port 11112
+.\scripts\lancer_app.ps1        # interface : http://127.0.0.1:8090
+.\scripts\arreter_orthanc.ps1   # arrête uniquement l'instance VITAFILM
+```
+
+Envoyer un examen synthétique (comme le scanner) :
+
+```powershell
+$env:PYTHONHOME=$null; .venv\Scripts\python.exe -m outils.envoi lombaire
+.venv\Scripts\python.exe -m outils.envoi abdomen --couper 20
+.venv\Scripts\python.exe -m outils.envoi cerebral --id 01 --nom "TEST^ALPHA"
+```
+
+Tests : `.venv\Scripts\python.exe -m pytest -q` (lance sa propre instance Orthanc de test sur 11113/8044).
+
+## Points importants
+
+- **Instance séparée.** Le PC a déjà un Orthanc « VITALIFE » (service, port 4242). Il n'est pas modifié :
+  VITAFILM a sa configuration (`runtime/orthanc/orthanc.json`, générée depuis `config/filming.toml`),
+  son dossier (`data/orthanc`) et ses ports (11112 DICOM, 8043 web local uniquement).
+- **PYTHONHOME** pointe vers le Python de ZKBioTime pour tout le système. Les scripts le neutralisent
+  pour eux seuls ; ne pas le modifier globalement.
+- **Un examen = un StudyInstanceUID.** L'identité (nom, ID) est lue dans les images de l'examen,
+  jamais dans le « patient » Orthanc, qui regroupe par PatientID.
+- **Complétude.** Une série est « incomplète » si : nombre annoncé par le scanner (0020,1002) non atteint,
+  numéros de coupe manquants, trou dans les positions, ou nettement moins de coupes que sa
+  reconstruction jumelle (STND/BONE). Sans aucun de ces indices, l'état est « complet ? à comparer » :
+  le manipulateur compare avec la console et confirme.
+- **Renvoi** : une image déjà reçue (même SOPInstanceUID) est ignorée, sans doublon.
+- **Disque** : alerte sous 20 Go ; sous 5 Go, refus des nouvelles images avec le code DICOM
+  0xA700 (le scanner sait que l'image n'est pas stockée). Orthanc écrit sur le disque avant de répondre.
+- **Pare-feu** : `scripts\pare_feu.ps1` (administrateur, phase 5) ouvre 11112 pour l'IP du scanner seulement.
+
+## Planches (phase 2)
+
+- Depuis la liste, ouvrir un examen puis « Préparer les planches ».
+- Le type d'examen est **proposé** d'après les descriptions et le filtre de reconstruction
+  (jamais BodyPartExamined), puis **confirmé** par le manipulateur.
+- Modèles modifiables dans `config/modeles.toml` (fenêtres, nombre d'images, grilles) :
+  **à faire valider par le radiologue**.
+- Grilles 3×4, 4×5, 4×6, 5×6 ou personnalisée ; chaque série commence sur une nouvelle page.
+- Sélection : nombre d'images réparties, une sur N, plage, toutes ; puis retrait, insertion,
+  remplacement par la coupe voisine, glisser-déposer.
+- Fenêtre, zoom, déplacement, retournement par image, par page ou par série.
+- Repères D/G, A/P, H/B calculés depuis ImageOrientationPatient (recalculés au retournement),
+  échelle en cm depuis PixelSpacing, proportions physiques respectées.
+- PDF : « APERÇU - NON VALIDÉ » en filigrane tant que les planches ne sont pas validées ;
+  toute modification annule la validation. Le serveur refuse une planche contenant une
+  image d'un autre examen.
+
+## À relever (config/filming.toml)
+
+`scanner.aet`, `scanner.ip`, `pc_manip.ip`, `pc_manip.disque_libre_go`.
+Une fois l'AET du scanner renseigné, seul le scanner peut envoyer des images.

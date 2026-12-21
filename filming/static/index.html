@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filming CT - CDM Vitalife</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="marque">
+    <strong id="centre">CDM Vitalife</strong>
+    <span>Filming CT</span>
+  </div>
+  <div id="reception" class="pastille">Réception…</div>
+  <div id="disque" class="disque" title="Espace libre du disque des images">
+    <div class="jauge"><div id="jauge"></div></div>
+    <span id="disque-texte">Disque…</span>
+  </div>
+</header>
+
+<div id="bandeau" class="bandeau" hidden></div>
+
+<main>
+  <section class="liste">
+    <div class="onglets" role="tablist">
+      <button id="vue-jour" role="tab">Aujourd'hui</button>
+      <button id="vue-patients" role="tab" class="actif">Dossiers patients</button>
+      <button id="vue-examens" role="tab">Examens reçus</button>
+    </div>
+    <div class="outils-liste">
+      <input id="recherche" type="search" placeholder="Rechercher un nom ou un ID…" aria-label="Rechercher un patient">
+      <select id="periode" aria-label="Période">
+        <option value="jour">Aujourd'hui</option>
+        <option value="semaine">7 derniers jours</option>
+        <option value="tout" selected>Tout</option>
+      </select>
+      <select id="tri" aria-label="Trier par">
+        <option value="date">Plus récents d'abord</option>
+        <option value="nom">Nom A → Z</option>
+      </select>
+      <span id="compte" class="secondaire"></span>
+    </div>
+    <div id="tableau" class="tableau" hidden></div>
+    <div id="patients" class="patients"></div>
+    <table id="table-examens" hidden>
+      <thead>
+        <tr>
+          <th>Reçu</th><th>Patient</th><th>ID</th><th>Examen</th>
+          <th class="num">Images</th><th class="num">Films</th><th>Réception</th>
+        </tr>
+      </thead>
+      <tbody id="examens"><tr><td colspan="7" class="vide">Chargement…</td></tr></tbody>
+    </table>
+    <h1 class="titre-films">Films à classer <span id="nb-a-classer" class="compteur"></span></h1>
+    <p class="secondaire">Films du scanner que l'application n'a pu ranger dans aucun dossier
+      (nom illisible ou aucun patient correspondant dans BMVie). Choisissez l'examen à la main.</p>
+    <div id="films"><p class="vide">Aucun film à classer.</p></div>
+  </section>
+  <aside id="detail" class="detail" hidden></aside>
+</main>
+
+<script src="/static/app.js"></script>
+<script src="/static/imprimer.js"></script>
+</body>
+</html>

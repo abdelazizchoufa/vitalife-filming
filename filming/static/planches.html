@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planches - Filming CT</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/planches.css">
+</head>
+<body>
+<header>
+  <a class="retour" href="/" title="Retour à la liste (Échap)">← Examens</a>
+  <div class="marque">
+    <strong id="patient">…</strong>
+    <span id="examen-info"></span>
+  </div>
+  <div class="actions">
+    <span id="statut" class="statut"></span>
+    <button id="btn-pdf" class="secondaire-btn" title="Ouvrir le PDF (P)">Aperçu PDF</button>
+    <button id="btn-valider">Valider les planches</button>
+  </div>
+</header>
+
+<div id="bandeau-modele" class="bandeau orange" hidden></div>
+<div id="bandeau-alertes" class="bandeau rouge" hidden></div>
+<div id="erreur" class="bandeau rouge" hidden></div>
+
+<div class="editeur">
+  <aside class="panneau">
+    <section>
+      <h2>Grille par page</h2>
+      <div id="grilles" class="grilles"></div>
+      <div class="ligne-perso">
+        <label>Colonnes <input id="g-col" type="number" min="1" max="8"></label>
+        <label>Lignes <input id="g-lig" type="number" min="1" max="10"></label>
+        <button id="g-appliquer" class="petit">OK</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Image(s) sélectionnée(s) <span id="nb-sel" class="secondaire"></span></h2>
+      <div class="portee" role="radiogroup" aria-label="Appliquer à">
+        <label><input type="radio" name="portee" value="image" checked> Image</label>
+        <label><input type="radio" name="portee" value="page"> Page</label>
+        <label><input type="radio" name="portee" value="bloc"> Série (bloc)</label>
+      </div>
+      <div class="fenetre-ligne">
+        <select id="preset" aria-label="Fenêtre prédéfinie"></select>
+        <label>W <input id="f-w" type="number"></label>
+        <label>L <input id="f-l" type="number"></label>
+        <button id="f-appliquer" class="petit">Appliquer</button>
+      </div>
+      <div class="outils">
+        <button data-outil="zoom-" title="Zoom arrière (-)">−</button>
+        <button data-outil="zoom+" title="Zoom avant (+)">+</button>
+        <button data-outil="gauche" title="Déplacer (Alt+←)">←</button>
+        <button data-outil="haut" title="Déplacer (Alt+↑)">↑</button>
+        <button data-outil="bas" title="Déplacer (Alt+↓)">↓</button>
+        <button data-outil="droite" title="Déplacer (Alt+→)">→</button>
+        <button data-outil="retourner" title="Retourner gauche-droite (F) : les repères sont recalculés">⇋</button>
+        <button data-outil="reinit" title="Zoom et déplacement d'origine (0)">⟲</button>
+      </div>
+      <div class="outils">
+        <button data-outil="prec" title="Remplacer par la coupe précédente (Page préc.)">Coupe −1</button>
+        <button data-outil="suiv" title="Remplacer par la coupe suivante (Page suiv.)">Coupe +1</button>
+        <button data-outil="inserer" title="Insérer la coupe suivante après (I)">Insérer</button>
+        <button data-outil="supprimer" class="danger" title="Retirer de la planche (Suppr)">Retirer</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Séries filmées</h2>
+      <div id="blocs"></div>
+      <button id="ajout-bloc" class="secondaire-btn">+ Ajouter une série</button>
+    </section>
+    <p class="aide">Clic : choisir une image · Ctrl+clic : en ajouter · Glisser : changer l'ordre ·
+      Flèches : se déplacer · Suppr : retirer · +/− : zoom · F : retourner</p>
+  </aside>
+
+  <main id="pages" class="pages" tabindex="-1"></main>
+</div>
+
+<script src="/static/planches.js"></script>
+</body>
+</html>

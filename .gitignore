@@ -1,0 +1,24 @@
+# Environnement
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Donnees patients et fichiers de travail : JAMAIS dans le depot
+data/
+runtime/
+exports/
+*.dcm
+*.zip
+*.sqlite
+*.sqlite-*
+
+# Secrets et identifiants
+config/secret.toml
+config/bmvie.ini
+*.ini
+
+# Visuels du livret (photos d'illustration et carte : droits non cedes)
+config/livret/*.jpg
+
+# Bibliotheque tierce (Grammalecte, GPL) : fournie dans le paquet d'installation
+vendor/

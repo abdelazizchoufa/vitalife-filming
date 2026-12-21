@@ -1,0 +1,692 @@
+"""Application web locale de filming : reception, liste des examens, planches et PDF."""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel
+
+from . import config as config_mod
+from . import modeles as modeles_mod
+from . import pdf as pdf_mod
+from . import planches as pl
+from .db import Base
+from .disque import etat_disque
+from .orthanc import Orthanc
+from .rendu import Rendu
+from .suivi import Suivi
+
+STATIQUE = Path(__file__).parent / "static"
+
+
+class Confirmation(BaseModel):
+    utilisateur: str = "manipulateur"
+
+class Proposition(BaseModel):
+    modele_id: str | None = None
+
+class Selection(BaseModel):
+    mode: str
+    valeur: int | None = None
+    debut: int | None = None
+    fin: int | None = None
+    version: int
+
+class Rattachement(BaseModel):
+    study_uid: str | None = None
+    utilisateur: str = "manipulateur"
+
+class CompteRendu(BaseModel):
+    titre: str = ""
+    indication: str = ""
+    technique: str = ""
+    resultats: str = ""
+    conclusion: str = ""
+    medecin: str = ""
+    version: int | None = None
+    utilisateur: str = ""
+
+class ImportCR(BaseModel):
+    version: int | None = None
+    utilisateur: str = ""
+
+class Texte(BaseModel):
+    texte: str
+
+class Mot(BaseModel):
+    mot: str
+    categorie: str = "inv"
+    utilisateur: str = ""
+
+class ValidationCR(BaseModel):
+    utilisateur: str
+    version: int
+
+class Validation(BaseModel):
+    utilisateur: str = "manipulateur"
+    version: int
+
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
+
+
+def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True) -> FastAPI:
+    cfg = cfg or config_mod.charger()
+    base = Base(cfg.base_sqlite)
+    orthanc = Orthanc(cfg)
+    suivi = Suivi(cfg, orthanc, base)
+    rendu = Rendu(orthanc, base)
+
+    @asynccontextmanager
+    async def cycle(app: FastAPI):
+        t = None
+        if demarrer_suivi:
+            t = threading.Thread(target=suivi.boucle, name="suivi", daemon=True)
+            t.start()
+        yield
+        suivi.arreter()
+
+    app = FastAPI(title="Filming CDM Vitalife", lifespan=cycle, docs_url=None, redoc_url=None)
+    app.state.cfg, app.state.base, app.state.suivi, app.state.rendu = cfg, base, suivi, rendu
+    app.mount("/static", StaticFiles(directory=STATIQUE), name="static")
+
+    @app.middleware("http")
+    async def sans_cache(request, call_next):
+        # Pages et scripts toujours relus : une mise a jour apparait sans vider le cache.
+        rep = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            rep.headers["Cache-Control"] = "no-cache"
+        return rep
+
+    @app.get("/")
+    def accueil():
+        return FileResponse(STATIQUE / "index.html")
+
+    @app.get("/api/etat")
+    def etat():
+        return {
+            "centre": cfg.centre_nom,
+            "aet": cfg.aet,
+            "port_dicom": cfg.port_dicom,
+            "orthanc_disponible": orthanc.disponible(),
+            "suivi_erreur": suivi.derniere_erreur,
+            "disque": etat_disque(cfg),
+            "a_relever": cfg.a_relever,
+            "ris": getattr(suivi, "ris_etat", None) if cfg.bmvie_identifiants else {"ok": False, "erreur": "désactivé"},
+        }
+
+    @app.get("/api/examens")
+    def examens():
+        return base.examens()
+
+    @app.get("/api/examens/{study_uid}")
+    def examen(study_uid: str):
+        e = base.examen_ou_demande(study_uid)
+        if not e:
+            raise HTTPException(404, "Examen inconnu")
+        return e
+
+
+    @app.post("/api/examens/{study_uid}/confirmer")
+    def confirmer(study_uid: str, c: Confirmation):
+        """Le manipulateur confirme avoir compare le nombre d'images avec le scanner."""
+        e = base.examen(study_uid)
+        if not e:
+            raise HTTPException(404, "Examen inconnu")
+        if e["completude"] == "incomplet":
+            raise HTTPException(409, "Examen incomplet : renvoyez-le depuis le scanner")
+        base.upsert_examen({"study_uid": study_uid, "orthanc_id": e["orthanc_id"],
+                            "confirme_par": c.utilisateur})
+        base.journaliser("completude_confirmee", study_uid, utilisateur=c.utilisateur)
+        return base.examen(study_uid)
+
+    # --- Correcteur francais medical (local) ----------------------------------------
+    from .correcteur import Correcteur
+    correcteur = Correcteur(cfg.dossier_runtime / "lexique_ajouts.txt")
+    threading.Thread(target=correcteur.verifier, args=("Préchargement.",), daemon=True).start()
+
+    fichier_phrases = cfg.dossier_runtime / "phrases.json"
+
+    @app.get("/api/phrases")
+    def lire_phrases():
+        if fichier_phrases.exists():
+            return json.loads(fichier_phrases.read_text(encoding="utf-8"))
+        return []
+
+    @app.put("/api/phrases")
+    def ecrire_phrases(liste: list[str]):
+        propres = [x.strip() for x in liste if isinstance(x, str) and x.strip()][:300]
+        fichier_phrases.write_text(json.dumps(propres, ensure_ascii=False, indent=1), encoding="utf-8")
+        return propres
+
+    @app.post("/api/corriger")
+    def corriger(t: Texte):
+        if len(t.texte) > 20000:
+            raise HTTPException(413, "Texte trop long")
+        return correcteur.verifier(t.texte)
+
+    @app.post("/api/lexique")
+    def ajouter_mot(m: Mot):
+        try:
+            correcteur.ajouter(m.mot, m.categorie)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        base.journaliser("lexique_ajout", None, f"mot={m.mot} ({m.categorie})", utilisateur=m.utilisateur or None)
+        return {"ok": True}
+
+    # --- Compte rendu et livret ----------------------------------------------------
+    from . import livret as livret_mod
+
+    def _dossier_ou_404(uid: str) -> dict:
+        e = base.examen_ou_demande(uid)
+        if not e:
+            raise HTTPException(404, "Examen inconnu")
+        return e
+
+    @app.get("/api/examens/{study_uid}/compte-rendu")
+    def lire_cr(study_uid: str):
+        e = _dossier_ou_404(study_uid)
+        cr = base.compte_rendu(study_uid)
+        if cr:
+            return cr
+        return {"study_uid": study_uid, "titre": e.get("type_examen") or e.get("description") or "",
+                "indication": "", "technique": "", "resultats": "", "conclusion": "", "medecin": "",
+                "statut": "brouillon", "version": None}
+
+    @app.put("/api/examens/{study_uid}/compte-rendu")
+    def ecrire_cr(study_uid: str, cr: CompteRendu):
+        _dossier_ou_404(study_uid)
+        try:
+            r = base.ecrire_compte_rendu(study_uid, cr.model_dump(), cr.version)
+        except ValueError:
+            raise HTTPException(409, "Le compte rendu a été modifié par quelqu'un d'autre : rechargez la page.")
+        base.journaliser("compte_rendu_modifie", study_uid, f"version={r['version']}", utilisateur=cr.utilisateur or None)
+        return r
+
+    @app.post("/api/examens/{study_uid}/compte-rendu/bmvie")
+    def importer_cr(study_uid: str, demande: ImportCR):
+        e = _dossier_ou_404(study_uid)
+        if not cfg.bmvie_identifiants:
+            raise HTTPException(400, "La liaison avec BMVie n'est pas configurée.")
+        if not e.get("ris_id"):
+            raise HTTPException(400, "Cet examen n'est relié à aucune demande BMVie.")
+        try:
+            r = suivi.importer_compte_rendu(e, forcer=True, version=demande.version)
+        except ValueError:
+            raise HTTPException(409, "Le compte rendu a été modifié entre-temps : rechargez la page.")
+        except Exception as exc:
+            raise HTTPException(502, f"BMVie ne répond pas ({type(exc).__name__}).")
+        if r == "aucun":
+            raise HTTPException(404, "Aucun compte rendu n'a encore été tapé dans BMVie pour cet examen.")
+        base.journaliser("compte_rendu_bmvie_manuel", study_uid, r, utilisateur=demande.utilisateur or None)
+        return base.compte_rendu(study_uid)
+
+    @app.post("/api/examens/{study_uid}/compte-rendu/valider")
+    def valider_cr(study_uid: str, v: ValidationCR):
+        _dossier_ou_404(study_uid)
+        cr = base.compte_rendu(study_uid)
+        if not cr:
+            raise HTTPException(400, "Enregistrez d'abord le compte rendu.")
+        if not v.utilisateur.strip():
+            raise HTTPException(400, "Indiquez votre nom pour valider.")
+        if not (cr.get("resultats") or "").strip() and not (cr.get("conclusion") or "").strip():
+            raise HTTPException(400, "Le compte rendu est vide.")
+        try:
+            r = base.valider_compte_rendu(study_uid, v.utilisateur.strip(), v.version)
+        except ValueError:
+            raise HTTPException(409, "Le compte rendu a changé : rechargez la page.")
+        base.journaliser("compte_rendu_valide", study_uid, f"version={r['version']}", utilisateur=v.utilisateur.strip())
+        return r
+
+    def _films_dossier(uid: str) -> list[dict]:
+        """Tous les films du dossier, dans l'ordre du livret : ordre choisi s'il existe,
+        sinon ordre exact d'arrivee depuis le scanner (1er film recu = page 3)."""
+        if uid.startswith("ris:"):
+            # Pas d'images DICOM : films ranges a cette demande BMVie (nom lu sur le film).
+            fs = [f for f in base.films(5000) if f.get("ris_id") == uid[4:] and not f.get("study_uid")]
+            if any(f["ris_id"] != uid[4:] or f.get("study_uid") for f in fs):
+                raise HTTPException(409, "Film d'un autre examen détecté : livret refusé.")
+        else:
+            fs = [f for f in base.films(5000) if f.get("study_uid") == uid]
+            # Regle : un livret ne contient que des images d'un seul examen (verifie cote serveur).
+            if any(f["study_uid"] != uid for f in fs):
+                raise HTTPException(409, "Film d'un autre examen détecté : livret refusé.")
+        fs.sort(key=lambda f: (f.get("livret_rang") is None, f.get("livret_rang") or 0, f["ordre"]))
+        for f in fs:
+            f["reglages"] = json.loads(f["reglages"]) if f.get("reglages") else None
+        return fs
+
+    def _films_examen(uid: str) -> list[tuple[Path, dict | None]]:
+        return [(dossier_films / f["fichier"], f["reglages"]) for f in _films_dossier(uid)
+                if not f.get("livret_exclu")]
+
+    # --- Images ciblees envoyees par Myrian -------------------------------------
+    from . import ajouts as ajouts_mod
+
+    def _mise_ajouts(uid: str) -> dict:
+        m = json.loads(base.lire_etat(f"ajouts_mise:{uid}", "{}") or "{}")
+        return {"par_page": 4 if m.get("par_page") == 4 else 1,
+                "placement": "apres" if m.get("placement") == "apres" else "avant"}
+
+    def _ajouts_gardes(uid: str) -> list[dict]:
+        if uid.startswith("ris:"):
+            return []
+        return [a for a in base.ajouts(uid) if not a["exclu"]]
+
+    def _pages_livret(uid: str) -> list:
+        """Pages d'images du livret : films du scanner + images ajoutees (Myrian), un seul examen."""
+        films = _films_examen(uid)
+        gardes = _ajouts_gardes(uid)
+        if not gardes:
+            return films
+        images = []
+        for a in gardes:
+            # Regle : une planche ne contient que des images de cet examen (verifie avant chaque rendu).
+            t = orthanc.get(f"/instances/{a['instance_id']}/simplified-tags")
+            if (t.get("StudyInstanceUID") or "") != uid:
+                raise HTTPException(409, "Image ajoutée d'un autre examen détectée : livret refusé.")
+            images.append(ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre")))
+        m = _mise_ajouts(uid)
+        pages = ajouts_mod.composer(images, m["par_page"])
+        return pages + films if m["placement"] == "avant" else films + pages
+
+    @app.get("/api/examens/{study_uid}/ajouts")
+    def lire_ajouts(study_uid: str):
+        _dossier_ou_404(study_uid)
+        lst = [] if study_uid.startswith("ris:") else base.ajouts(study_uid)
+        return {"mise": _mise_ajouts(study_uid), "fenetres": list(ajouts_mod.FENETRES),
+                "images": [{"id": a["id"], "source": a["source"], "recu_le": a["recu_le"],
+                            "exclu": bool(a["exclu"]), "fenetre": a["fenetre"] or "auto"} for a in lst]}
+
+    @app.put("/api/examens/{study_uid}/ajouts")
+    def regler_ajouts(study_uid: str, corps: dict):
+        _dossier_ou_404(study_uid)
+        connus = {a["id"] for a in base.ajouts(study_uid)}
+        liste = corps.get("images") or []
+        if {int(a.get("id")) for a in liste} != connus:
+            raise HTTPException(400, "La liste des images ne correspond pas au dossier : rechargez la page.")
+        if any((a.get("fenetre") or "auto") not in ajouts_mod.FENETRES for a in liste):
+            raise HTTPException(400, "Fenêtre inconnue.")
+        mise = corps.get("mise") or {}
+        base.regler_ajouts(liste)
+        base.ecrire_etat(f"ajouts_mise:{study_uid}", json.dumps(
+            {"par_page": 4 if mise.get("par_page") == 4 else 1,
+             "placement": "apres" if mise.get("placement") == "apres" else "avant"}))
+        base.journaliser("livret_ajouts", study_uid,
+                         f"{sum(not a.get('exclu') for a in liste)} image(s) ajoutee(s) gardee(s) sur {len(liste)}",
+                         utilisateur=corps.get("utilisateur") or None)
+        return lire_ajouts(study_uid)
+
+    @app.get("/api/ajouts/{ident}/vignette.png")
+    def vignette_ajout(ident: int, fenetre: str = "auto"):
+        a = base.ajout(ident)
+        if not a:
+            raise HTTPException(404, "Image inconnue")
+        if fenetre not in ajouts_mod.FENETRES:
+            raise HTTPException(400, "Fenêtre inconnue.")
+        im = ajouts_mod.rendre(orthanc, a["instance_id"], fenetre, max_px=360)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return Response(buf.getvalue(), media_type="image/png")
+
+    def _alerte_identite(uid: str) -> str | None:
+        """Rattachement BMVie fait sur une identite approchante : a verifier avant impression."""
+        if uid.startswith("ris:"):
+            return None
+        motif = (base.examen(uid) or {}).get("ris_motif") or ""
+        return motif if "vérifier" in motif else None
+
+    @app.get("/api/tableau")
+    def tableau(jour: str = ""):
+        """Tous les scanners du jour et ce qu'il reste a faire pour chacun."""
+        from datetime import date as _date
+        j = jour or _date.today().isoformat()
+        jd = j.replace("-", "")
+        examens = [e for e in base.examens(500)]
+        par_ris = {e["ris_id"]: e for e in examens if e.get("ris_id")}
+        lignes = []
+        vus = set()
+        demandes = [d for d in base.demandes(30) if (d.get("date") or "")[:10] == j]
+        for d in demandes:
+            e = par_ris.get(d["id"])
+            uid = e["study_uid"] if e else "ris:" + d["id"]
+            vus.add(uid)
+            lignes.append((uid, e, d))
+        for e in examens:
+            if (e.get("date_examen") or "") == jd and e["study_uid"] not in vus:
+                lignes.append((e["study_uid"], e, None))
+        out = []
+        for uid, e, d in lignes:
+            try:
+                fs = _films_examen(uid)
+            except HTTPException:
+                fs = []
+            cr = base.compte_rendu(uid) or {}
+            imp = base.impressions(uid)
+            a_cr = bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip())
+            if not fs and not _ajouts_gardes(uid):
+                etape, niveau = "En attente des films du scanner", "attente"
+            elif not a_cr:
+                etape, niveau = "En attente du compte rendu", "attente"
+            elif not imp:
+                etape, niveau = "Prêt : livret à imprimer", "a_faire"
+            else:
+                etape, niveau = "Livret imprimé", "fait"
+            out.append({
+                "uid": uid, "heure": (d or {}).get("date", "")[11:16] or (e or {}).get("heure_examen", "")[:4],
+                "nom": (d or {}).get("nom") or ((e or {}).get("patient_nom") or "").replace("^", " "),
+                "examen": (d or {}).get("libelle") or (e or {}).get("type_examen") or (e or {}).get("description") or "",
+                "images": (e or {}).get("nb_images"), "films": len(fs),
+                "compte_rendu": "validé" if cr.get("statut") == "valide" else ("BMVie" if cr.get("source") == "bmvie" else ("saisi" if a_cr else "")),
+                "signature": bool((cr.get("medecin") or "").strip()),
+                "imprime_le": imp[0]["horodatage"] if imp else None, "nb_impressions": len(imp),
+                "etape": etape, "niveau": niveau})
+        out.sort(key=lambda x: x["heure"] or "")
+        return {"jour": j, "lignes": out}
+
+    @app.get("/api/examens/{study_uid}/impressions")
+    def impressions(study_uid: str):
+        return base.impressions(study_uid)
+
+    @app.get("/api/examens/{study_uid}/livret/films")
+    def films_livret(study_uid: str):
+        _dossier_ou_404(study_uid)
+        return [{"id": f["id"], "recu_le": f["recu_le"], "exclu": bool(f.get("livret_exclu")),
+                 "reglages": f["reglages"]} for f in _films_dossier(study_uid)]
+
+    @app.put("/api/examens/{study_uid}/livret/films")
+    def regler_films(study_uid: str, corps: dict):
+        _dossier_ou_404(study_uid)
+        connus = {f["id"] for f in _films_dossier(study_uid)}
+        liste = corps.get("films") or []
+        if {f.get("id") for f in liste} != connus:
+            raise HTTPException(400, "La liste des films ne correspond pas au dossier : rechargez la page.")
+        if all(f.get("exclu") for f in liste) and not _ajouts_gardes(study_uid):
+            raise HTTPException(400, "Gardez au moins un film dans le livret.")
+        base.regler_films_livret(liste)
+        base.journaliser("livret_films", study_uid,
+                         f"{sum(not f.get('exclu') for f in liste)} film(s) gardes sur {len(liste)}",
+                         utilisateur=corps.get("utilisateur") or None)
+        return films_livret(study_uid)
+
+    @app.get("/api/examens/{study_uid}/livret.pdf")
+    def livret_pdf(study_uid: str, mode: str = Query("lecture", pattern="^(lecture|impression)$"),
+                   utilisateur: str = ""):
+        e = _dossier_ou_404(study_uid)
+        cr = base.compte_rendu(study_uid)
+        valide = bool(cr and cr["statut"] == "valide")
+        try:
+            pdf = livret_mod.lecture(base, e, cr, _pages_livret(study_uid), cfg.centre, valide)
+            if mode == "impression":
+                pdf = livret_mod.imposer(pdf, float(cfg.centre.get("marge_impression_mm", 0)))
+        except livret_mod.ErreurLivret as exc:
+            raise HTTPException(400, str(exc))
+        base.journaliser("export_livret" if valide else "export_livret_apercu", study_uid,
+                         f"mode={mode}", utilisateur=utilisateur or None)
+        nom = f"livret-{'A3' if mode == 'impression' else 'A4'}.pdf"
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{nom}"'})
+
+    verrou_impression = threading.Lock()
+
+    @app.get("/api/examens/{study_uid}/livret/plan")
+    def plan_livret(study_uid: str):
+        """Ce que contiendra le livret, avant de l'imprimer."""
+        _dossier_ou_404(study_uid)
+        films = _films_examen(study_uid)
+        gardes = _ajouts_gardes(study_uid)
+        if not films and not gardes:
+            raise HTTPException(400, "Aucun film ni image ajoutée : le livret n'aurait pas d'images.")
+        par_page = _mise_ajouts(study_uid)["par_page"]
+        n_ajouts = -(-len(gardes) // par_page)
+        plan = livret_mod.pages_livret(films + [None] * n_ajouts)
+        cr = base.compte_rendu(study_uid) or {}
+        return {"pages": len(plan), "films": len(films), "ajouts": len(gardes), "pages_ajouts": n_ajouts,
+                "blanches": sum(1 for x in plan if x[0] == "blanche"), "feuilles": len(plan) // 4,
+                "compte_rendu": bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip()),
+                "signature": bool((cr.get("medecin") or "").strip()), "valide": cr.get("statut") == "valide",
+                "alerte_identite": _alerte_identite(study_uid)}
+
+    @app.post("/api/examens/{study_uid}/livret/imprimer")
+    def imprimer_livret(study_uid: str, demande: ImportCR):
+        """Impression directe sur la Konica (A3 paysage, recto-verso bord court, 600 dpi, centre)."""
+        from . import imprimante
+        e = _dossier_ou_404(study_uid)
+        cr = base.compte_rendu(study_uid)
+        try:
+            pdf = livret_mod.imposer(livret_mod.lecture(base, e, cr, _pages_livret(study_uid), cfg.centre,
+                                                        bool(cr and cr["statut"] == "valide")),
+                                     float(cfg.centre.get("marge_impression_mm", 0)))
+        except livret_mod.ErreurLivret as exc:
+            raise HTTPException(400, str(exc))
+        if not verrou_impression.acquire(blocking=False):
+            raise HTTPException(409, "Une impression est déjà en cours, patientez.")
+        try:
+            faces = imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail="Livret CT")
+        except imprimante.ErreurImpression as exc:
+            raise HTTPException(400, str(exc))
+        except Exception as exc:
+            raise HTTPException(502, f"L'imprimante n'a pas accepté le travail ({type(exc).__name__}).")
+        finally:
+            verrou_impression.release()
+        base.journaliser("impression_livret", study_uid, f"{cfg.imprimante} : {faces} faces A3",
+                         utilisateur=demande.utilisateur or None)
+        return {"ok": True, "faces": faces, "feuilles": (faces + 1) // 2}
+
+    @app.post("/api/examens/{study_uid}/mire-contraste/imprimer")
+    def imprimer_mire(study_uid: str):
+        """Une feuille A3 : le meme morceau de film avec 6 courbes de contraste numerotees."""
+        from . import imprimante
+        _dossier_ou_404(study_uid)
+        films = _films_examen(study_uid)
+        if not films:
+            raise HTTPException(400, "Aucun film pour cet examen.")
+        pdf = livret_mod.mire_contraste(films[len(films) // 2][0])
+        with verrou_impression:
+            imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail="Mire contraste")
+        base.journaliser("impression_mire", study_uid, "mire de contraste A3")
+        return {"ok": True, "gammas": list(livret_mod.GAMMAS_MIRE)}
+
+    # --- Films recus du scanner (impression virtuelle) ----------------------------
+    dossier_films = cfg.dossier_stockage.parent / "films"
+
+    @app.get("/api/demandes")
+    def demandes():
+        return base.demandes()
+
+    @app.get("/api/films")
+    def films():
+        return base.films()
+
+    @app.get("/api/films/{ident}.png")
+    def film_png(ident: str):
+        f = base.film(ident)
+        if not f:
+            raise HTTPException(404, "Film inconnu")
+        chemin = (dossier_films / f["fichier"]).resolve()
+        if chemin.parent != dossier_films.resolve() or not chemin.exists():
+            raise HTTPException(404, "Fichier absent")
+        return FileResponse(chemin, media_type="image/png")
+
+    def _chemin_film(ident: str) -> Path:
+        f = base.film(ident)
+        if not f:
+            raise HTTPException(404, "Film inconnu")
+        chemin = (dossier_films / f["fichier"]).resolve()
+        if chemin.parent != dossier_films.resolve() or not chemin.exists():
+            raise HTTPException(404, "Fichier absent")
+        return chemin
+
+    @app.get("/api/films/{ident}/vignette.png")
+    def film_vignette(ident: str):
+        chemin = _chemin_film(ident)
+        dossier_v = dossier_films / "vignettes"
+        dossier_v.mkdir(exist_ok=True)
+        v = dossier_v / chemin.name
+        if not v.exists():
+            with Image.open(chemin) as im:
+                im = im.convert("L")
+                im.thumbnail((360, 440))
+                im.save(v)
+        return FileResponse(v, media_type="image/png")
+
+    @app.get("/api/films/{ident}/rendu.png")
+    def film_rendu(ident: str, r: str = "", sans_recadrage: bool = False, taille: int = 1100):
+        """Apercu exact des reglages (memes calculs que le livret), pour l'editeur."""
+        chemin = _chemin_film(ident)
+        try:
+            reglages = json.loads(r) if r else None
+        except ValueError:
+            raise HTTPException(400, "Réglages illisibles")
+        if reglages and sans_recadrage:
+            reglages = {k: v for k, v in reglages.items() if k != "recadrage"}
+        with Image.open(chemin) as im:
+            im.thumbnail((max(300, min(taille, 2000)),) * 2)
+            out = livret_mod.appliquer_reglages(im, reglages)
+            out = livret_mod.courbe_papier(out, float(cfg.centre.get("gamma_films", 1.0)))
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/films/{ident}/rattacher")
+    def rattacher(ident: str, r: Rattachement):
+        if not base.film(ident):
+            raise HTTPException(404, "Film inconnu")
+        if r.study_uid and not base.examen(r.study_uid):
+            raise HTTPException(404, "Examen inconnu")
+        base.rattacher_film(ident, r.study_uid, r.utilisateur)
+        base.journaliser("film_rattache" if r.study_uid else "film_detache", r.study_uid,
+                         f"film={ident}", utilisateur=r.utilisateur)
+        return base.film(ident)
+
+    # --- Planches ---------------------------------------------------------------
+    def _examen_ou_404(study_uid: str) -> dict:
+        e = base.examen(study_uid)
+        if not e:
+            raise HTTPException(404, "Examen inconnu")
+        return e
+
+    def _erreur(exc: pl.ErreurPlanche):
+        return HTTPException(409, str(exc))
+
+    @app.get("/api/modeles")
+    def liste_modeles():
+        return [{"id": m.id, "nom": m.nom, "grille": list(m.grille)} for m in modeles_mod.charger()]
+
+    @app.get("/api/series/{series_uid}/images")
+    def images_serie(series_uid: str):
+        return [{"instance": i["instance_id"], "numero": i["numero"],
+                 "position": i["localisation"] if i["localisation"] is not None else i["projection"]}
+                for i in pl.images_triees(base, series_uid)]
+
+    @app.get("/api/rendu/{instance_id}.png")
+    def rendu_png(instance_id: str, w: float, c: float, zoom: float = 1.0, px: float = 0.0,
+                  py: float = 0.0, r: int = 0, l: int = Query(400, le=2000), h: int = Query(400, le=2000)):
+        try:
+            data = rendu.png(instance_id, (w, c), min(8.0, max(1.0, zoom)),
+                             (min(.5, max(-.5, px)), min(.5, max(-.5, py))), bool(r), l, h)
+        except KeyError:
+            raise HTTPException(404, "Image inconnue")
+        return Response(data, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+    @app.get("/api/examens/{study_uid}/planches")
+    def lire_planches(study_uid: str):
+        _examen_ou_404(study_uid)
+        p = base.lire_planches(study_uid)
+        if p is None:
+            raise HTTPException(404, "Pas encore de planches")
+        return pl.annoter(base, p)
+
+
+    @app.post("/api/examens/{study_uid}/planches/proposer")
+    def proposer(study_uid: str, prop: Proposition):
+        e = _examen_ou_404(study_uid)
+        if e["reception"] != "terminee":
+            raise HTTPException(409, "Réception encore en cours")
+        try:
+            p = pl.proposer(base, e, modeles_mod.charger(), prop.modele_id)
+            pl.verifier_examen_unique(base, study_uid, p)
+        except pl.ErreurPlanche as exc:
+            raise _erreur(exc)
+        v = base.ecrire_planches(study_uid, p)
+        base.journaliser("planches_proposees", study_uid, f"modele={p['modele_id']}")
+        return pl.annoter(base, {**p, "version": v})
+
+    @app.put("/api/examens/{study_uid}/planches")
+    def enregistrer(study_uid: str, contenu: dict):
+        _examen_ou_404(study_uid)
+        actuel = base.lire_planches(study_uid)
+        if actuel and contenu.get("version") != actuel["version"]:
+            raise HTTPException(409, "Les planches ont été modifiées ailleurs : rechargez la page")
+        try:
+            p = pl.normaliser(contenu)
+            pl.verifier_examen_unique(base, study_uid, p)
+        except (pl.ErreurPlanche, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(409, str(exc) or "Planche invalide")
+        p["validation"] = None  # toute modification annule la validation
+        v = base.ecrire_planches(study_uid, p)
+        return pl.annoter(base, {**p, "version": v})
+
+
+    @app.post("/api/examens/{study_uid}/planches/blocs/{indice}/selection")
+    def selection(study_uid: str, indice: int, s: Selection):
+        _examen_ou_404(study_uid)
+        p = base.lire_planches(study_uid)
+        if p is None or not 0 <= indice < len(p["blocs"]):
+            raise HTTPException(404, "Bloc inconnu")
+        if s.version != p["version"]:
+            raise HTTPException(409, "Les planches ont été modifiées ailleurs : rechargez la page")
+        try:
+            p["blocs"][indice] = pl.appliquer_selection(base, p["blocs"][indice], s.model_dump())
+            pl.verifier_examen_unique(base, study_uid, p)
+        except pl.ErreurPlanche as exc:
+            raise _erreur(exc)
+        p["validation"] = None
+        v = base.ecrire_planches(study_uid, p)
+        return pl.annoter(base, {**p, "version": v})
+
+
+    @app.post("/api/examens/{study_uid}/planches/valider")
+    def valider(study_uid: str, val: Validation):
+        e = _examen_ou_404(study_uid)
+        p = base.lire_planches(study_uid)
+        if p is None:
+            raise HTTPException(404, "Pas de planches")
+        if val.version != p["version"]:
+            raise HTTPException(409, "Les planches ont été modifiées ailleurs : rechargez la page")
+        try:
+            pl.verifier_examen_unique(base, study_uid, p)
+            p = pl.valider(p, e, val.utilisateur)
+        except pl.ErreurPlanche as exc:
+            raise _erreur(exc)
+        v = base.ecrire_planches(study_uid, p)
+        base.journaliser("planches_validees", study_uid, f"version={v}", utilisateur=val.utilisateur)
+        return pl.annoter(base, {**p, "version": v})
+
+    @app.get("/api/examens/{study_uid}/planches.pdf")
+    def exporter_pdf(study_uid: str):
+        e = _examen_ou_404(study_uid)
+        p = base.lire_planches(study_uid)
+        if p is None or not pl.instances(p):
+            raise HTTPException(404, "Pas de planches")
+        try:
+            pl.verifier_examen_unique(base, study_uid, p)
+        except pl.ErreurPlanche as exc:
+            raise _erreur(exc)
+        apercu = not p.get("validation")
+        data = pdf_mod.generer(base, rendu, e, p, cfg.centre_nom, apercu=apercu)
+        base.journaliser("export_pdf_apercu" if apercu else "export_pdf", study_uid,
+                         f"pages={len(pl.paginer(p))}")
+        return Response(data, media_type="application/pdf",
+                        headers={"Content-Disposition": "inline; filename=planches.pdf"})
+
+    return app
+

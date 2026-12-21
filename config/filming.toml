@@ -1,0 +1,84 @@
+# Configuration de l'application de filming - CDM Vitalife
+#
+# "A_RELEVER" = valeur inconnue a ce jour. L'application fonctionne sans,
+# mais l'ecran d'accueil la signale tant qu'elle n'est pas renseignee.
+
+[centre]
+nom = "CDM Vitalife"
+# En-tete de la page du compte rendu (repris du livret BMVie).
+nom_long = "Centre De Diagnostic Médical VITALIFE"
+adresse = "Adresse : N° 03 Rue Frihi Kada - Sfisef - Sidi Bel Abbes"
+telephone = "Tel : +213 (0) 5 60 87 30 88"
+email = "Email : Diagnosticvitalife@gmail.com"
+# Livret A3 : marge blanche autour de la feuille (mm) pour que la Konica ne coupe rien.
+# 0 = pleine page (bords coupes d'environ 4 mm a l'impression).
+marge_impression_mm = 4.5
+# Contraste des films sur papier (1.0 = tel que recu du scanner ; > 1 = gris moyens plus sombres).
+gamma_films = 1.5  # choisi sur la mire le 16/12/2026 (vignette 3)
+
+[orthanc]
+# Programme Orthanc deja installe sur le PC (version 1.13.0).
+executable = "C:/Program Files/Orthanc Server/Orthanc.exe"
+aet = "VITAFILM"
+port_dicom = 11112
+# Port web interne d'Orthanc, ouvert uniquement sur ce PC (127.0.0.1).
+port_http = 8043
+# Dossier des images recues (relatif au dossier du projet).
+dossier_stockage = "data/orthanc"
+# Secondes sans nouvelle image avant de considerer l'examen comme recu.
+age_stable_s = 60
+utilisateur = "filming"
+# Le mot de passe est genere dans config/secret.toml (ne pas partager).
+[impression]
+# Serveur d'impression DICOM : recoit les films composes sur le scanner
+# (impression virtuelle). Meme AET que la reception, port different.
+port = 11120
+
+[bmvie]
+# RIS BMVie (lecture seule) : type d'examen demande et identite pour classer
+# examens et films. Fichier contenant BMVIE_URL, BMVIE_UTILISATEUR,
+# BMVIE_MOT_DE_PASSE (format cle=valeur, jamais dans ce fichier-ci).
+# Sur le PC manip : creer un compte BMVie en LECTURE SEULE et pointer vers son fichier.
+fichier_identifiants = "C:/Users/PA/vitalife-sheets/config.ini"
+# Actes retenus (le nom de l'acte contient l'un de ces mots).
+mots_actes = ["Scanner", "TDM", "Angioscanner"]
+# Intervalle entre deux lectures (secondes).
+periode_s = 120
+
+[scanner]
+# Si l'AET est renseigne, seules les images venant de cet AET sont acceptees.
+aet = "A_RELEVER"
+ip = "192.168.1.213"
+
+[myrian]
+# Poste Myrian du radiologue : il envoie des images ciblees (images cles, captures)
+# vers VITAFILM (port 11112). Elles s'ajoutent au livret de l'examen.
+# ip : adresse du serveur / PC Myrian (ouvre le pare-feu pour elle seule).
+# aet : nom DICOM utilise par Myrian pour envoyer (facultatif, sert a reconnaitre ses images).
+ip = "A_RELEVER"
+aet = ""
+
+[disque]
+# Alerte affichee sous ce seuil d'espace libre (Go).
+alerte_go = 20
+# Sous ce seuil, les nouvelles images sont refusees proprement (Go).
+refus_go = 5
+
+[identifiants]
+# Champs DICOM utilises pour le NIP et le NIV du livret.
+champ_nip = "PatientID"
+champ_niv = "AccessionNumber"
+# Un ID plus court que ceci declenche une alerte "ID non fiable".
+longueur_min_id = 4
+
+[application]
+port_web = 8090
+# Adresse d'ecoute : 127.0.0.1 = ce PC seulement (developpement).
+hote = "127.0.0.1"
+
+[imprimante]
+file_windows = "Konica LIVRET A3"
+
+[pc_manip]
+ip = "A_RELEVER"
+disque_libre_go = "A_RELEVER"

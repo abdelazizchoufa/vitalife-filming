@@ -1,0 +1,187 @@
+"""Livret A3 : pages, imposition, compte rendu, regle d'un seul examen (donnees fictives)."""
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from pypdf import PdfReader
+from reportlab.lib.pagesizes import A3, A4, landscape
+
+from filming import livret
+from filming.db import Base
+from filming.main import creer_app
+
+
+def test_ordre_imposition():
+    # 4 pages : recto [4|1], verso [2|3] ; 8 pages : 2 feuilles imbriquees
+    assert livret.ordre_imposition(4) == [(4, 1), (2, 3)]
+    assert livret.ordre_imposition(8) == [(8, 1), (2, 7), (6, 3), (4, 5)]
+    with pytest.raises(ValueError):
+        livret.ordre_imposition(6)
+
+
+def test_plan_multiple_de_4():
+    for n in range(1, 7):
+        plan = livret.pages_livret([f"f{i}" for i in range(n)])
+        assert len(plan) % 4 == 0 and plan[0][0] == "couverture" and plan[-1][0] == "dos"
+
+
+def test_age():
+    assert livret.age("19870607", "20261215") == "39 ans"
+    assert livret.age("20250901", "20261215") == "15 mois"
+
+
+@pytest.fixture()
+def client(cfg_test, tmp_path):
+    app = creer_app(cfg_test, demarrer_suivi=False)
+    base = Base(cfg_test.base_sqlite)
+    dossier = cfg_test.dossier_stockage.parent / "films"
+    dossier.mkdir(parents=True, exist_ok=True)
+    base.cx.execute("DELETE FROM films WHERE id LIKE 'lv%'")
+    import shutil; shutil.rmtree(dossier / "vignettes", ignore_errors=True)
+    base.cx.execute("DELETE FROM comptes_rendus WHERE study_uid LIKE '9.9.%'")
+    for uid in ("9.9.1", "9.9.2"):
+        base.upsert_examen({"study_uid": uid, "orthanc_id": "o" + uid, "patient_nom": "TEST^FILMING",
+                            "patient_id": "777001", "naissance": "19900201", "reception": "terminee",
+                            "type_examen": "Scanner Lombaire", "date_examen": "20261215",
+                            "premiere_image": "2026-12-15T09:00:00"})
+    for i in range(3):
+        Image.new("L", (3556, 4318), 60).save(dossier / f"lv{i}.png")
+        base.ajouter_film({"id": f"lv{i}", "recu_le": f"2026-12-15T09:3{i}:00", "fichier": f"lv{i}.png",
+                           "nb_images": 1})
+        base.rattacher_film(f"lv{i}", "9.9.1", "test")
+    with TestClient(app) as c:
+        yield c, base
+
+
+def test_livret_complet(client):
+    c, base = client
+    r = c.get("/api/examens/9.9.1/livret.pdf?mode=lecture")
+    assert r.status_code == 200
+    pdf = PdfReader(io.BytesIO(r.content))
+    assert len(pdf.pages) == 8  # couverture + CR + 3 films + 2 blanches + dos
+    assert abs(float(pdf.pages[0].mediabox.width) - A4[0]) < 1
+    assert "APERÇU" not in pdf.pages[1].extract_text()  # plus de filigrane
+    texte_cr = pdf.pages[1].extract_text()
+    assert "TEST FILMING" in texte_cr and "39" not in texte_cr.split("Age")[0]
+
+    r = c.get("/api/examens/9.9.1/livret.pdf?mode=impression")
+    a3 = PdfReader(io.BytesIO(r.content))
+    assert len(a3.pages) == 4  # 2 feuilles A3 recto-verso
+    assert abs(float(a3.pages[0].mediabox.width) - landscape(A3)[0]) < 1
+
+
+def test_compte_rendu_validation(client):
+    c, base = client
+    r = c.put("/api/examens/9.9.1/compte-rendu", json={"titre": "Scanner lombaire", "resultats": "- Normal",
+                                                     "conclusion": "Examen normal.", "medecin": "Dr Test"})
+    assert r.status_code == 200 and r.json()["statut"] == "brouillon"
+    v = r.json()["version"]
+    assert c.post("/api/examens/9.9.1/compte-rendu/valider", json={"utilisateur": "", "version": v}).status_code == 400
+    r = c.post("/api/examens/9.9.1/compte-rendu/valider", json={"utilisateur": "Dr Test", "version": v})
+    assert r.json()["statut"] == "valide"
+    pdf = PdfReader(io.BytesIO(c.get("/api/examens/9.9.1/livret.pdf").content))
+    assert "APERÇU" not in pdf.pages[1].extract_text()
+    assert "Examen normal." in pdf.pages[1].extract_text()
+    # une modification annule la validation ; ancienne version refusee
+    r2 = c.put("/api/examens/9.9.1/compte-rendu", json={"conclusion": "x", "version": r.json()["version"]})
+    assert r2.json()["statut"] == "brouillon"
+    assert c.put("/api/examens/9.9.1/compte-rendu", json={"conclusion": "y", "version": v}).status_code == 409
+
+
+def test_sans_film_refuse(client):
+    c, _ = client
+    r = c.get("/api/examens/9.9.2/livret.pdf")
+    assert r.status_code == 400 and "Aucun film" in r.json()["detail"]
+
+
+def test_films_dans_ordre_d_arrivee(client, monkeypatch):
+    """Meme seconde d'arrivee : l'ordre d'enregistrement fait foi, une page par film."""
+    c, base = client
+    vus = []
+    from filming import livret as lv
+    vrai = lv.page_image
+    monkeypatch.setattr(lv, "page_image", lambda cv, ctx, image, n, total, P: (vus.append((image[0].name, n)), vrai(cv, ctx, image, n, total, P)))
+    base.cx.execute("UPDATE films SET recu_le='2026-12-15T09:30:00' WHERE id LIKE 'lv%'")
+    assert c.get("/api/examens/9.9.1/livret.pdf").status_code == 200
+    assert vus == [("lv0.png", 3), ("lv1.png", 4), ("lv2.png", 5)]
+
+
+def test_livret_depuis_demande_bmvie(client):
+    """Films de l'impression virtuelle ranges a une demande BMVie, sans images DICOM."""
+    from filming.ris import Demande
+    c, base = client
+    base.cx.execute("DELETE FROM films WHERE id LIKE 'lr%'")
+    base.cx.execute("DELETE FROM comptes_rendus WHERE study_uid LIKE 'ris:9%'")
+    base.enregistrer_demande(Demande(id="990001", date="2026-12-15T08:46:00", patient_bmvie="555",
+                                     nom="TEST FILMING", naissance="19900201", sexe="F",
+                                     actes=[{"id": "880001", "nom": "Scanner Cérébral", "statut": "3"}],
+                                     numero="12", adresse_par=""))
+
+    from pathlib import Path
+    for i in range(2):
+        f = f"lr{i}.png"
+        Image.new("L", (3556, 4318), 90).save(Path(c.app.state.cfg.dossier_stockage.parent / "films" / f))
+        base.ajouter_film({"id": f"lr{i}", "recu_le": f"2026-12-15T09:4{i}:00", "fichier": f, "nb_images": 1})
+        base.lier_film_demande(f"lr{i}", "990001")
+    # un film d'un autre patient ne doit jamais s'y glisser
+    base.ajouter_film({"id": "lrX", "recu_le": "2026-12-15T09:45:00", "fichier": "lr0.png", "nb_images": 1})
+    base.lier_film_demande("lrX", "990002")
+
+    e = c.get("/api/examens/ris:990001").json()
+    assert e["type_examen"] == "Scanner Cérébral"
+    r = c.put("/api/examens/ris:990001/compte-rendu", json={"indication": "Céphalées.", "resultats": "Normal."})
+    assert r.status_code == 200
+    r = c.get("/api/examens/ris:990001/livret.pdf?mode=lecture")
+    assert r.status_code == 200
+    pdf = PdfReader(io.BytesIO(r.content))
+    assert len(pdf.pages) == 8  # couverture + CR + 2 films + 3 blanches + dos
+    assert "Céphalées." in pdf.pages[1].extract_text()
+    assert c.get("/api/examens/ris:999999/livret.pdf").status_code == 404
+
+
+def test_marge_impression_centree():
+    from filming.livret import imposer
+    from reportlab.pdfgen import canvas
+    t = io.BytesIO(); c = canvas.Canvas(t, pagesize=A4)
+    for _ in range(4):
+        c.rect(0, 0, A4[0], A4[1], fill=1); c.showPage()
+    c.save()
+    a3 = PdfReader(io.BytesIO(imposer(t.getvalue(), 4.5)))
+    assert len(a3.pages) == 2 and abs(float(a3.pages[0].mediabox.width) - landscape(A3)[0]) < 1
+
+
+def test_choix_ordre_et_reglages_des_films(client, monkeypatch):
+    c, base = client
+    vus = []
+    from filming import livret as lv
+    vrai = lv.page_image
+    monkeypatch.setattr(lv, "page_image", lambda cv, ctx, image, n, total, P: (vus.append((image[0].name, image[1], n)), vrai(cv, ctx, image, n, total, P)))
+    films = c.get("/api/examens/9.9.1/livret/films").json()
+    assert [f["id"] for f in films] == ["lv0", "lv1", "lv2"]
+    # lv2 en premier, lv1 retire, lv0 ajuste
+    r = c.put("/api/examens/9.9.1/livret/films", json={"films": [
+        {"id": "lv2"}, {"id": "lv0", "reglages": {"rotation": 90, "contraste": 1.3}}, {"id": "lv1", "exclu": True}]})
+    assert r.status_code == 200
+    plan = c.get("/api/examens/9.9.1/livret/plan").json()
+    assert plan["films"] == 2 and plan["pages"] == 8 and plan["blanches"] == 3
+    assert c.get("/api/examens/9.9.1/livret.pdf").status_code == 200
+    assert [(v[0], v[2]) for v in vus] == [("lv2.png", 3), ("lv0.png", 4)]
+    assert vus[1][1]["rotation"] == 90
+    # liste incomplete ou tout exclu : refuse
+    assert c.put("/api/examens/9.9.1/livret/films", json={"films": [{"id": "lv0"}]}).status_code == 400
+    assert c.put("/api/examens/9.9.1/livret/films", json={"films": [
+        {"id": i, "exclu": True} for i in ("lv0", "lv1", "lv2")]}).status_code == 400
+    assert c.get("/api/films/lv0/vignette.png").status_code == 200
+    r = c.get('/api/films/lv0/rendu.png?r={"rotation":90,"recadrage":[0,0,0.5,0.5]}')
+    assert r.status_code == 200
+
+
+def test_reglages_globaux():
+    from PIL import Image as Im
+    from filming.livret import appliquer_reglages
+    im = Im.new("L", (400, 300), 100)
+    assert appliquer_reglages(im, {"rotation": 90}).size == (300, 400)
+    assert appliquer_reglages(im, {"recadrage": [0, 0, 0.5, 0.5]}).size == (200, 150)
+    assert appliquer_reglages(im, {"luminosite": 1.2}).getpixel((0, 0)) == 120
+    assert appliquer_reglages(im, None) is im or appliquer_reglages(im, None).getpixel((0, 0)) == 100

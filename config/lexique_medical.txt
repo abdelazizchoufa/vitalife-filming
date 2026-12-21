@@ -1,0 +1,601 @@
+# Lexique medical et radiologique pour le correcteur (Grammalecte).
+# Une entree par ligne :  mot ; categorie
+#   nf = nom feminin, nm = nom masculin  (le pluriel est genere : +s, -al -> -aux)
+#   adj = adjectif (feminin et pluriels generes : +e, +s, +es ; -al -> -ale, -aux, -ales)
+#   inv = invariable (sigle, abreviation, mot latin, unite)
+# Les mots deja connus du dictionnaire francais peuvent figurer ici sans probleme.
+# Le radiologue peut ajouter des mots depuis l'ecran du compte rendu (« Ajouter au dictionnaire »).
+
+# --- Densites, signaux, semiologie TDM ---
+hypodensité ; nf
+hyperdensité ; nf
+isodensité ; nf
+hypodense ; adj
+hyperdense ; adj
+isodense ; adj
+hypoatténuation ; nf
+hyperatténuation ; nf
+hypoatténuant ; adj
+hyperatténuant ; adj
+rehaussement ; nm
+rehaussé ; adj
+réhaussement ; nm
+prise de contraste ; inv
+hétérogène ; adj
+homogène ; adj
+hétérogénéité ; nf
+densitométrie ; nf
+densitométrique ; adj
+tomodensitométrie ; nf
+tomodensitométrique ; adj
+scanographie ; nf
+scanographique ; adj
+scannographique ; adj
+angioscanner ; nm
+uroscanner ; nm
+coroscanner ; nm
+coloscanner ; nm
+arthroscanner ; nm
+myéloscanner ; nm
+dentascanner ; nm
+reconstruction ; nf
+multiplanaire ; adj
+volumique ; adj
+hélicoïdal ; adj
+millimétrique ; adj
+submillimétrique ; adj
+centimétrique ; adj
+infracentimétrique ; adj
+infra-centimétrique ; adj
+pluricentimétrique ; adj
+plurimillimétrique ; adj
+artéfact ; nm
+artefact ; nm
+artéfactuel ; adj
+atténuation ; nf
+calcification ; nf
+microcalcification ; nf
+calcifié ; adj
+pneumatisation ; nf
+pneumatisé ; adj
+hydroaérique ; adj
+hydro-aérique ; adj
+aérique ; adj
+liquidien ; adj
+tissulaire ; adj
+graisseux ; adj
+kystique ; adj
+nodulaire ; adj
+micronodulaire ; adj
+macronodulaire ; adj
+réticulaire ; adj
+réticulo-nodulaire ; adj
+lacunaire ; adj
+spiculé ; adj
+polylobé ; adj
+lobulé ; adj
+cloisonné ; adj
+lytique ; adj
+ostéolytique ; adj
+ostéocondensant ; adj
+condensant ; adj
+ostéocondensation ; nf
+sclérose ; nf
+scléreux ; adj
+périlésionnel ; adj
+infiltratif ; adj
+expansif ; adj
+compressif ; adj
+non compressif ; inv
+effet de masse ; inv
+nécrotique ; adj
+hémorragique ; adj
+hématique ; adj
+ischémique ; adj
+œdémateux ; adj
+oedémateux ; adj
+œdème ; nm
+oedème ; nm
+
+# --- Neuro / encephale ---
+leucoaraïose ; nf
+leuco-araïose ; nf
+leucopathie ; nf
+périventriculaire ; adj
+sous-cortical ; adj
+cortico-sous-cortical ; adj
+sus-tentoriel ; adj
+sous-tentoriel ; adj
+supratentoriel ; adj
+infratentoriel ; adj
+encéphalique ; adj
+parenchymateux ; adj
+parenchyme ; nm
+intraparenchymateux ; adj
+intra-parenchymateux ; adj
+extra-axial ; adj
+intra-axial ; adj
+extracérébral ; adj
+intracrânien ; adj
+endocrânien ; adj
+péricérébral ; adj
+sous-arachnoïdien ; adj
+sous-dural ; adj
+extradural ; adj
+épidural ; adj
+hématome ; nm
+lacune ; nf
+lacunaire ; adj
+ventriculaire ; adj
+ventriculomégalie ; nf
+hydrocéphalie ; nf
+atrophie ; nf
+atrophique ; adj
+cortico-sous-corticale ; adj
+noyaux gris centraux ; inv
+capsulo-lenticulaire ; adj
+thalamique ; adj
+pédonculaire ; adj
+protubérantiel ; adj
+cérébelleux ; adj
+vermien ; adj
+vermis ; nm
+tronc cérébral ; inv
+corps calleux ; inv
+falx ; inv
+faux du cerveau ; inv
+tente du cervelet ; inv
+citerne ; nf
+sylvien ; adj
+vallée sylvienne ; inv
+scissure ; nf
+sillon ; nm
+gyrus ; inv
+hypophysaire ; adj
+selle turcique ; inv
+mastoïde ; nf
+mastoïdien ; adj
+rocher ; nm
+pétreux ; adj
+orbitaire ; adj
+intraorbitaire ; adj
+rétro-orbitaire ; adj
+exophtalmie ; nf
+sinusien ; adj
+sinusite ; nf
+pansinusite ; nf
+ethmoïdal ; adj
+sphénoïdal ; adj
+maxillaire ; adj
+frontal ; adj
+méat ; nm
+cornet ; nm
+turbinal ; adj
+cloison nasale ; inv
+déviation septale ; inv
+septal ; adj
+ostioméatal ; adj
+comblement ; nm
+épaississement ; nm
+muqueux ; adj
+polypoïde ; adj
+rétention ; nf
+mucocèle ; nf
+
+# --- Thorax ---
+médiastin ; nm
+médiastinal ; adj
+pleural ; adj
+pleurésie ; nf
+épanchement ; nm
+pneumothorax ; inv
+hémothorax ; inv
+parenchymateux ; adj
+pulmonaire ; adj
+bronchique ; adj
+bronchiolaire ; adj
+bronchectasie ; nf
+bronchiectasie ; nf
+emphysème ; nm
+emphysémateux ; adj
+centrolobulaire ; adj
+paraseptal ; adj
+verre dépoli ; inv
+condensation ; nf
+alvéolaire ; adj
+interstitiel ; adj
+atélectasie ; nf
+bulle ; nf
+bulleux ; adj
+hilaire ; adj
+adénomégalie ; nf
+adénopathie ; nf
+ganglionnaire ; adj
+lymphadénopathie ; nf
+péricardique ; adj
+péricarde ; nm
+cardiomégalie ; nf
+aortique ; adj
+athérome ; nm
+athéromateux ; adj
+embolie ; nf
+thrombus ; inv
+thrombose ; nf
+endoluminal ; adj
+lobaire ; adj
+segmentaire ; adj
+sous-segmentaire ; adj
+apical ; adj
+basal ; adj
+lingula ; nf
+lingulaire ; adj
+scissural ; adj
+sous-pleural ; adj
+trachéal ; adj
+carène ; nf
+
+# --- Abdomen / pelvis ---
+hépatique ; adj
+hépatomégalie ; nf
+stéatose ; nf
+stéatosique ; adj
+dysmorphie ; nf
+cirrhose ; nf
+splénique ; adj
+splénomégalie ; nf
+pancréatique ; adj
+péripancréatique ; adj
+cholécystite ; nf
+lithiase ; nf
+lithiasique ; adj
+vésiculaire ; adj
+cholédoque ; nm
+voies biliaires ; inv
+intrahépatique ; adj
+intra-hépatique ; adj
+extrahépatique ; adj
+dilatation ; nf
+rénal ; adj
+périrénal ; adj
+pararénal ; adj
+pyélocaliciel ; adj
+pyélo-caliciel ; adj
+urétérohydronéphrose ; nf
+urétéro-hydronéphrose ; nf
+hydronéphrose ; nf
+urétéral ; adj
+urétéro-vésical ; adj
+vésical ; adj
+lithiase urinaire ; inv
+corticomédullaire ; adj
+cortico-médullaire ; adj
+surrénal ; adj
+surrénalien ; adj
+rétropéritonéal ; adj
+rétro-péritonéal ; adj
+péritonéal ; adj
+intrapéritonéal ; adj
+ascite ; nf
+pneumopéritoine ; nm
+mésentérique ; adj
+mésentère ; nm
+épiploïque ; adj
+appendiculaire ; adj
+appendicite ; nf
+stercolithe ; nm
+coprolithe ; nm
+diverticule ; nm
+diverticulose ; nf
+diverticulite ; nf
+colique ; adj
+sigmoïdien ; adj
+iléal ; adj
+iléon ; nm
+jéjunal ; adj
+jéjunum ; nm
+duodénal ; adj
+duodénum ; nm
+grêlique ; adj
+pariétal ; adj
+iléo-cæcal ; adj
+iléo-caecal ; adj
+cæcum ; nm
+caecum ; nm
+occlusif ; adj
+occlusion ; nf
+pneumatose ; nf
+utérin ; adj
+annexiel ; adj
+ovarien ; adj
+prostatique ; adj
+prostatomégalie ; nf
+séminal ; adj
+inguinal ; adj
+hernie ; nf
+herniaire ; adj
+éventration ; nf
+pelvien ; adj
+douglas ; inv
+cul-de-sac ; inv
+
+# --- Rachis / osteo-articulaire ---
+vertèbre ; nf
+lombaire ; adj
+cervical ; adj
+dorsal ; adj
+thoracique ; adj
+sacrum ; nm
+coccyx ; inv
+rachis ; inv
+rachidien ; adj
+vertébral ; adj
+intervertébral ; adj
+discal ; adj
+disque ; nm
+discopathie ; nf
+discarthrose ; nf
+protrusion ; nf
+débord discal ; inv
+hernie discale ; inv
+bombement ; nm
+médian ; adj
+paramédian ; adj
+postéro-médian ; adj
+postéro-latéral ; adj
+postérolatéral ; adj
+foraminal ; adj
+extraforaminal ; adj
+intraforaminal ; adj
+foramen ; nm
+récessus ; inv
+récessal ; adj
+canalaire ; adj
+canal rachidien ; inv
+canal lombaire étroit ; inv
+sténose ; nf
+sténosant ; adj
+uncarthrose ; nf
+uncovertébral ; adj
+unco-vertébral ; adj
+arthrose ; nf
+arthrosique ; adj
+zygapophysaire ; adj
+articulaire ; adj
+interapophysaire ; adj
+inter-apophysaire ; adj
+apophysaire ; adj
+apophyse ; nf
+épineux ; adj
+transverse ; adj
+isthmique ; adj
+lyse isthmique ; inv
+spondylolyse ; nf
+spondylolisthésis ; inv
+antélisthésis ; inv
+rétrolisthésis ; inv
+listhésis ; inv
+spondylarthrose ; nf
+spondylose ; nf
+ostéophyte ; nm
+ostéophytose ; nf
+ostéophytique ; adj
+somatique ; adj
+corps vertébral ; inv
+plateau vertébral ; inv
+tassement ; nm
+cunéiforme ; adj
+fracture ; nf
+fracturaire ; adj
+trait de fracture ; inv
+déplacé ; adj
+non déplacé ; inv
+comminutif ; adj
+Schmorl ; inv
+Modic ; inv
+lordose ; nf
+cyphose ; nf
+scoliose ; nf
+scoliotique ; adj
+rectitude ; nf
+lombalgie ; nf
+lombosciatique ; nf
+lombo-sciatique ; nf
+cervicalgie ; nf
+névralgie ; nf
+cervicarthrose ; nf
+lombarthrose ; nf
+sacro-iliaque ; adj
+sacro-iliite ; nf
+sacré ; adj
+coccygien ; adj
+ligamentaire ; adj
+ligament jaune ; inv
+ligament longitudinal ; inv
+hypertrophie ; nf
+hypertrophique ; adj
+épidurite ; nf
+radiculaire ; adj
+radicule ; nf
+radiculalgie ; nf
+conflit disco-radiculaire ; inv
+disco-radiculaire ; adj
+fourreau dural ; inv
+sac dural ; inv
+cône médullaire ; inv
+médullaire ; adj
+intramédullaire ; adj
+queue de cheval ; inv
+ostéoporose ; nf
+ostéopénie ; nf
+déminéralisation ; nf
+ostéolyse ; nf
+ostéonécrose ; nf
+ostéome ; nm
+géode ; nf
+enthésopathie ; nf
+corticale ; nf
+cortical ; adj
+spongieux ; adj
+trabéculaire ; adj
+métaphysaire ; adj
+diaphysaire ; adj
+épiphysaire ; adj
+épiphyse ; nf
+métaphyse ; nf
+diaphyse ; nf
+glénoïde ; nf
+acromio-claviculaire ; adj
+huméral ; adj
+radio-ulnaire ; adj
+fémoral ; adj
+fémoro-tibial ; adj
+fémoro-patellaire ; adj
+fémoro-patellaire ; adj
+tibial ; adj
+péronier ; adj
+fibulaire ; adj
+calcanéum ; nm
+calcanéen ; adj
+astragale ; nm
+talus ; inv
+malléole ; nf
+malléolaire ; adj
+carpien ; adj
+métacarpien ; adj
+métatarsien ; adj
+phalange ; nf
+phalangien ; adj
+pincement ; nm
+interligne ; nm
+chondrocalcinose ; nf
+épanchement articulaire ; inv
+synovial ; adj
+synovite ; nf
+ménisque ; nm
+méniscal ; adj
+tendineux ; adj
+tendinopathie ; nf
+enthèse ; nf
+bursite ; nf
+
+# --- Vaisseaux ---
+artériel ; adj
+veineux ; adj
+carotidien ; adj
+vertébro-basilaire ; adj
+anévrysme ; nm
+anévrisme ; nm
+anévrysmal ; adj
+dissection ; nf
+sténose carotidienne ; inv
+perméable ; adj
+perméabilité ; nf
+opacification ; nf
+opacifié ; adj
+injection ; nf
+produit de contraste ; inv
+iodé ; adj
+temps artériel ; inv
+temps portal ; inv
+temps tardif ; inv
+temps veineux ; inv
+portal ; adj
+
+# --- Termes de compte rendu ---
+anomalie ; nf
+individualiser ; inv
+individualisable ; adj
+visualisé ; adj
+morphologie ; nf
+morphologique ; adj
+topographie ; nf
+signal ; nm
+sémiologie ; nf
+évocateur ; adj
+compatible ; adj
+suspect ; adj
+probable ; adj
+séquellaire ; adj
+séquelle ; nf
+post-traumatique ; adj
+postopératoire ; adj
+post-opératoire ; adj
+cicatriciel ; adj
+dégénératif ; adj
+inflammatoire ; adj
+infectieux ; adj
+tumoral ; adj
+néoplasique ; adj
+métastatique ; adj
+secondarisme ; nm
+bénin ; adj
+malin ; adj
+controlatéral ; adj
+homolatéral ; adj
+ipsilatéral ; adj
+bilatéral ; adj
+unilatéral ; adj
+symétrique ; adj
+asymétrique ; adj
+asymétrie ; nf
+diffus ; adj
+focal ; adj
+localisé ; adj
+étagé ; adj
+pluriétagé ; adj
+multiétagé ; adj
+sus-jacent ; adj
+sous-jacent ; adj
+adjacent ; adj
+en regard ; inv
+craniocaudal ; adj
+cranio-caudal ; adj
+antéropostérieur ; adj
+antéro-postérieur ; adj
+latéro-latéral ; adj
+transversal ; adj
+sagittal ; adj
+coronal ; adj
+axial ; adj
+frontal ; adj
+corrélation ; nf
+confrontation ; nf
+clinico-biologique ; adj
+contrôle ; nm
+à confronter ; inv
+RAS ; inv
+
+# --- Sigles, unites, abreviations ---
+TDM ; inv
+IRM ; inv
+TEP ; inv
+PDC ; inv
+UH ; inv
+HU ; inv
+mm ; inv
+cm ; inv
+mSv ; inv
+mGy ; inv
+PDL ; inv
+CTDI ; inv
+kV ; inv
+mAs ; inv
+FOV ; inv
+MPR ; inv
+MIP ; inv
+VRT ; inv
+AVC ; inv
+AIT ; inv
+HSA ; inv
+HSD ; inv
+HED ; inv
+LCR ; inv
+VCI ; inv
+VCS ; inv
+AAA ; inv
+EP ; inv
+BPCO ; inv
+NFS ; inv
+CRP ; inv
+Dr ; inv
+Pr ; inv

@@ -1,0 +1,97 @@
+.retour { margin-right: .8rem; text-decoration: none; color: inherit; opacity: .8; }
+main.cr { display: grid; grid-template-columns: minmax(340px, 1fr) 1.15fr; gap: 1rem; padding: 1rem; height: calc(100vh - 64px); box-sizing: border-box; }
+.redaction { overflow: auto; display: flex; flex-direction: column; gap: .7rem; padding-right: .3rem; }
+.redaction label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; font-size: .9rem; }
+.redaction input, .redaction textarea { font: inherit; font-weight: 400; padding: .5rem .6rem; border: 1px solid var(--ligne); border-radius: 6px; resize: vertical; }
+.redaction textarea#resultats { min-height: 14rem; }
+.actions { display: flex; justify-content: flex-end; align-items: center; gap: .8rem; }
+.valider { border: 1px solid var(--ligne); border-radius: 6px; padding: .6rem .8rem; display: flex; flex-direction: column; gap: .5rem; }
+.valider legend { font-weight: 600; }
+button.principal { background: #2e7d32; color: #fff; border: 0; }
+.apercu { display: flex; flex-direction: column; gap: .5rem; min-height: 0; }
+.apercu .barre { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.apercu .espace { flex: 1; }
+.apercu iframe { flex: 1; width: 100%; border: 1px solid var(--ligne); border-radius: 6px; background: #eee; }
+.pastille.valide { background: #e8f5e9; color: #1b5e20; }
+.pastille.brouillon { background: #fff3e0; color: #e65100; }
+
+/* --- Correcteur : soulignement sous le texte (calque) + liste des fautes --- */
+.zone-corr { position: relative; }
+.zone-corr .calque, .zone-corr textarea, .zone-corr input {
+  font: inherit; font-weight: 400; line-height: 1.45; letter-spacing: normal;
+  padding: .5rem .6rem; border: 1px solid transparent; box-sizing: border-box; width: 100%; margin: 0;
+}
+.zone-corr .calque {
+  position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  color: transparent; pointer-events: none; border-radius: 6px;
+}
+.zone-corr textarea, .zone-corr input { position: relative; background: transparent; border-color: var(--ligne); }
+.zone-corr input { white-space: pre; }
+.zone-corr .calque.une-ligne { white-space: pre; }
+.calque mark { background: transparent; color: transparent; border-bottom: 2px solid; }
+.calque mark.orthographe { border-color: #d32f2f; text-decoration: underline wavy #d32f2f; text-underline-offset: 3px; border: 0; }
+.calque mark.grammaire { border-color: #1565c0; text-decoration: underline wavy #1565c0; text-underline-offset: 3px; border: 0; }
+.fautes { display: flex; flex-direction: column; gap: .25rem; font-weight: 400; font-size: .85rem; }
+.faute { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; background: #fafafa; border-left: 3px solid #d32f2f; padding: .25rem .45rem; border-radius: 3px; }
+.faute.grammaire { border-left-color: #1565c0; }
+.faute .mot { font-weight: 600; }
+.faute .msg { color: #555; flex-basis: 100%; font-size: .78rem; }
+.faute button { font-size: .8rem; padding: .1rem .45rem; }
+.faute button.sugg { background: #e8f5e9; border: 1px solid #a5d6a7; color: #1b5e20; }
+.faute button.discret { background: none; border: 1px solid var(--ligne); }
+.correction-etat { font-weight: 400; font-size: .8rem; }
+.apercu iframe { min-height: calc(100vh - 140px); }
+.faute button.discret { color: #333; }
+.source-bmvie { display: flex; align-items: center; gap: .6rem; justify-content: space-between; font-size: .85rem;
+  background: #f5f9ff; border: 1px solid #cfe0f5; border-radius: 6px; padding: .4rem .6rem; }
+.source-bmvie .ok { color: #1b5e20; font-weight: 600; }
+
+/* --- Films du livret --- */
+.films-livret { border: 1px solid var(--ligne); border-radius: 6px; padding: .4rem .5rem; background: #fafafa; }
+.films-livret .barre { gap: .6rem; font-size: .85rem; }
+.bande-films { display: flex; gap: .5rem; overflow-x: auto; padding: .4rem 0 .2rem; }
+.vf { flex: 0 0 auto; width: 104px; display: flex; flex-direction: column; gap: .2rem; align-items: center; font-size: .75rem; }
+.vf img { width: 100px; height: 122px; object-fit: contain; background: #000; border: 2px solid transparent; border-radius: 4px; cursor: pointer; }
+.vf.exclu img { opacity: .25; }
+.vf.regle img { border-color: #1565c0; }
+.vf .cmd { display: flex; gap: .15rem; align-items: center; }
+.vf .cmd button { padding: 0 .35rem; font-size: .8rem; color: #222; background: #fff; border: 1px solid var(--ligne); }
+.vf .num { font-weight: 700; }
+.historique { font-size: .8rem; }
+.historique button { font-size: .75rem; padding: .05rem .4rem; margin-left: .3rem; }
+.apercu { overflow: auto; }
+.apercu iframe { flex: none; min-height: 75vh; }
+/* --- Editeur de film --- */
+.editeur-film { width: min(1100px, 95vw); border: 0; border-radius: 10px; padding: 0; }
+.editeur-film::backdrop { background: #0008; }
+.ef-grille { display: grid; grid-template-columns: minmax(0, 1fr) 270px; min-height: 70vh; }
+.editeur-film { overflow: hidden; }
+.ef-outils button { font-size: .85rem; padding: .3rem .6rem; }
+.ef-image { background: #111; display: flex; align-items: center; justify-content: center; padding: .6rem; }
+.ef-cadre { position: relative; display: inline-block; line-height: 0; user-select: none; }
+.ef-cadre img { max-width: 100%; max-height: 80vh; }
+.ef-rect { position: absolute; border: 2px dashed #ffeb3b; box-shadow: 0 0 0 9999px #0007; pointer-events: none; }
+.ef-outils { padding: 1rem; display: flex; flex-direction: column; gap: .7rem; }
+.ef-outils h3 { margin: 0; }
+.ef-outils label { display: flex; flex-direction: column; font-weight: 600; font-size: .9rem; }
+.ef-ligne { display: flex; gap: .4rem; align-items: center; font-weight: 600; font-size: .9rem; }
+.ef-ligne.bas { margin-top: auto; }
+.ef-ligne .espace { flex: 1; }
+
+/* --- Barre d'outils de l'editeur --- */
+.outils-texte { display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; font-weight: 400; }
+.outils-texte button { color: #222; min-width: 1.9rem; padding: .1rem .45rem; font-size: .85rem; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }
+.outils-texte button.g { font-weight: 700; } .outils-texte button.i { font-style: italic; } .outils-texte button.s { text-decoration: underline; }
+.outils-texte select { font-size: .8rem; max-width: 14rem; }
+.outils-texte .sep { width: 1px; height: 1.2rem; background: var(--ligne); margin: 0 .2rem; }
+/* --- Correcteur compact : une seule ligne, la faute sous le curseur --- */
+.fautes { gap: .2rem; }
+.faute.cachee { display: none; }
+.fautes .resume { align-self: flex-start; font-size: .78rem; border: 0; background: #fdecea; color: #b71c1c; border-radius: 10px; padding: .05rem .55rem; cursor: pointer; }
+.fautes .resume.ok { background: #e8f5e9; color: #1b5e20; cursor: default; }
+
+/* Images Myrian */
+.vf select { width: 100px; font-size: .72rem; color: #222; background: #fff; }
+#zone-ajouts .barre label { font-size: .8rem; }
+#zone-ajouts .barre select { color: #222; background: #fff; }
+#zone-ajouts { margin-top: .5rem; }

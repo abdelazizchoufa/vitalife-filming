@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compte rendu et livret - Filming CT</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/compte_rendu.css">
+</head>
+<body>
+<header>
+  <div class="marque">
+    <a href="/" class="retour" title="Retour aux dossiers">‹ Dossiers</a>
+    <strong id="patient">Chargement…</strong>
+    <span id="examen"></span>
+  </div>
+  <div id="statut" class="pastille">…</div>
+</header>
+
+<div id="bandeau" class="bandeau" hidden></div>
+
+<main class="cr">
+  <section class="redaction">
+    <div class="source-bmvie">
+      <span id="source">…</span>
+      <button id="importer" type="button" title="Relire le compte rendu tapé dans BMVie (lecture seule)">Récupérer depuis BMVie</button>
+    </div>
+    <label>Titre du compte rendu
+      <input id="titre" type="text" autocomplete="off">
+    </label>
+    <label>Indication / renseignements
+      <textarea id="indication" rows="2"></textarea>
+    </label>
+    <label>Technique d'examen
+      <textarea id="technique" rows="3" placeholder="Ex. : acquisition hélicoïdale sans injection, reconstructions…"></textarea>
+    </label>
+    <label>Résultats
+      <textarea id="resultats" rows="12" placeholder="Une ligne commençant par « - » devient une puce."></textarea>
+    </label>
+    <label>Conclusion
+      <textarea id="conclusion" rows="4"></textarea>
+    </label>
+    <label>Médecin signataire
+      <input id="medecin" type="text" placeholder="Dr …" autocomplete="off">
+    </label>
+    <div class="actions">
+      <span id="enregistre" class="secondaire" aria-live="polite"></span>
+      <button id="btn-enregistrer">Enregistrer</button>
+    </div>
+    <fieldset class="valider">
+      <legend>Validation du compte rendu</legend>
+      <label>Votre nom <input id="utilisateur" type="text" autocomplete="off"></label>
+      <button id="btn-valider" class="principal">Valider le compte rendu</button>
+      <p class="secondaire">Toute modification après validation annule la validation.</p>
+    </fieldset>
+  </section>
+
+  <section class="apercu">
+    <div class="barre">
+      <strong>Livret</strong>
+      <span id="nb-films" class="secondaire"></span>
+      <span class="espace"></span>
+      <a id="lien-a4" class="bouton" target="_blank">Ouvrir (A4, lecture)</a>
+      <a id="lien-a3" class="bouton" target="_blank">PDF d'impression (A3 livret)</a>
+      <button id="imprimer" class="principal" type="button" title="Envoie le livret A3 directement à la Konica (recto-verso, 600 dpi, centré)">Imprimer le livret</button>
+    </div>
+    <div class="films-livret">
+      <div class="barre"><strong>Films du livret</strong>
+        <span class="secondaire">Cochez, déplacez avec ◀ ▶, ajustez. Le film reçu n'est jamais modifié.</span></div>
+      <div id="bande-films" class="bande-films"></div>
+    </div>
+    <div class="films-livret" id="zone-ajouts" hidden>
+      <div class="barre"><strong>Images Myrian</strong>
+        <span class="secondaire">Images ciblées envoyées par le radiologue. Cochez, déplacez avec ◀ ▶, choisissez la fenêtre.</span>
+        <span class="espace"></span>
+        <label>Pages <select id="ajouts-par-page"><option value="1">1 image par page</option><option value="4">4 images par page</option></select></label>
+        <label>Placer <select id="ajouts-placement"><option value="avant">avant les films</option><option value="apres">après les films</option></select></label>
+      </div>
+      <div id="bande-ajouts" class="bande-films"></div>
+    </div>
+    <div id="historique" class="historique secondaire"></div>
+    <iframe id="cadre" title="Aperçu du livret"></iframe>
+  </section>
+</main>
+
+<dialog id="editeur-film" class="editeur-film">
+  <form method="dialog" class="ef-grille">
+    <div class="ef-image"><div id="ef-cadre" class="ef-cadre"><img id="ef-img" alt="Aperçu du film"><div id="ef-rect" class="ef-rect" hidden></div></div></div>
+    <div class="ef-outils">
+      <h3>Ajuster la copie imprimée</h3>
+      <p class="secondaire">Réglages globaux uniquement. Le film reçu du scanner reste intact.</p>
+      <label>Luminosité <output id="ef-lum-v"></output><input id="ef-lum" type="range" min="50" max="150" step="1"></label>
+      <label>Contraste <output id="ef-con-v"></output><input id="ef-con" type="range" min="50" max="200" step="1"></label>
+      <div class="ef-ligne">Rotation
+        <button type="button" id="ef-gauche" title="Quart de tour à gauche">⟲</button>
+        <button type="button" id="ef-droite" title="Quart de tour à droite">⟳</button></div>
+      <div class="ef-ligne">Recadrage
+        <button type="button" id="ef-recadrer">Tracer un cadre</button>
+        <button type="button" id="ef-sans-cadre">Image entière</button></div>
+      <p id="ef-aide" class="secondaire" hidden>Cliquez-glissez sur l'image pour tracer la zone à garder.</p>
+      <div class="ef-ligne bas">
+        <button type="button" id="ef-reinit">Réinitialiser</button>
+        <span class="espace"></span>
+        <button value="annuler">Annuler</button>
+        <button type="button" id="ef-ok" class="principal">Appliquer</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/compte_rendu.js"></script>
+<script src="/static/imprimer.js"></script>
+</body>
+</html>

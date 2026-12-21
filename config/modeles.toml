@@ -1,0 +1,143 @@
+# Modeles de planches par type d'examen.
+# A FAIRE VALIDER PAR LE RADIOLOGUE : fenetres, nombre d'images, grilles.
+#
+# Detection : mots-cles cherches dans StudyDescription, SeriesDescription,
+# ProtocolName et le filtre de reconstruction. BodyPartExamined n'est JAMAIS utilise
+# (il vaut "UpperExtremity" meme pour un cerveau). Le manipulateur confirme toujours.
+#
+# grille = "colonnes x lignes" sur une page A4 portrait.
+# Dans chaque bloc :
+#   series  : mots-cles du filtre ou de la description de la serie a utiliser ;
+#   repli   : si aucune serie ne correspond, reprendre la serie du bloc 1 ;
+#   nombre  : nombre d'images reparties regulierement sur toute la serie.
+
+[[modele]]
+id = "cerebral"
+nom = "Cérébral"
+mots = ["HEAD", "BRAIN", "CRANE", "CRÂNE", "CEREB", "ENCEPH", "SKULL"]
+grille = "4x5"
+  [[modele.bloc]]
+  titre = "Parenchyme"
+  series = ["STND", "SOFT", "BRAIN", "STANDARD"]
+  fenetre = [80, 40]
+  nombre = 20
+  [[modele.bloc]]
+  titre = "Os"
+  series = ["BONE", "SHARP"]
+  fenetre = [2000, 500]
+  nombre = 20
+  repli = true
+
+[[modele]]
+id = "sinus"
+nom = "Sinus / rochers"
+mots = ["SINUS", "ROCHER", "TEMPORAL", "FACE", "ORL"]
+grille = "4x5"
+  [[modele.bloc]]
+  titre = "Os"
+  series = ["BONE", "SHARP"]
+  fenetre = [2000, 500]
+  nombre = 20
+  repli = true
+  [[modele.bloc]]
+  titre = "Tissus mous"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [400, 40]
+  nombre = 20
+  repli = true
+
+[[modele]]
+id = "thorax"
+nom = "Thorax"
+mots = ["THORAX", "CHEST", "THX", "LUNG", "POUMON", "PULM", "EMBOL"]
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "Médiastin"
+  series = ["STND", "SOFT", "MEDIA", "STANDARD"]
+  fenetre = [350, 40]
+  nombre = 24
+  [[modele.bloc]]
+  titre = "Poumon"
+  series = ["LUNG", "POUMON", "SHARP", "BONE"]
+  fenetre = [1500, -600]
+  nombre = 24
+  repli = true
+
+[[modele]]
+id = "abdomen"
+nom = "Abdomen-pelvis"
+mots = ["ABD", "ABDOMEN", "PELVIS", "PELV", "TAP", "URO", "FOIE", "LIVER", "RENAL", "REIN", "NEPHR"]
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "Tissus mous"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [400, 40]
+  nombre = 36
+
+[[modele]]
+id = "rachis_cervical"
+nom = "Rachis cervical"
+mots = ["CERVICAL", "C-SPINE", "CSPINE", "CERV"]
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "STND"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [350, 50]
+  nombre = 24
+  [[modele.bloc]]
+  titre = "BONE"
+  series = ["BONE", "SHARP"]
+  fenetre = [2000, 500]
+  nombre = 24
+  repli = true
+
+[[modele]]
+id = "rachis_lombaire"
+nom = "Rachis lombaire"
+mots = ["LOMB", "LUMBAR", "L-SPINE", "LSPINE", "SPINE", "RACHIS", "SACR"]
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "STND"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [350, 50]
+  nombre = 24
+  [[modele.bloc]]
+  titre = "BONE"
+  series = ["BONE", "SHARP"]
+  fenetre = [2000, 500]
+  nombre = 24
+  repli = true
+  # MPR sagittal : phase 4
+
+[[modele]]
+id = "membres"
+nom = "Membres"
+mots = ["GENOU", "KNEE", "EPAULE", "ÉPAULE", "SHOULDER", "MAIN", "HAND", "POIGNET", "WRIST",
+        "CHEVILLE", "ANKLE", "PIED", "FOOT", "HANCHE", "HIP", "COUDE", "ELBOW", "FEMUR", "TIBIA",
+        "BASSIN", "MEMBRE"]
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "Os"
+  series = ["BONE", "SHARP"]
+  fenetre = [2000, 500]
+  nombre = 24
+  repli = true
+  [[modele.bloc]]
+  titre = "Tissus mous"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [400, 40]
+  nombre = 12
+  repli = true
+
+# Utilise quand rien n'est reconnu : le manipulateur choisit.
+[[modele]]
+id = "generique"
+nom = "Autre (à préciser)"
+mots = []
+grille = "3x4"
+  [[modele.bloc]]
+  titre = "Tissus mous"
+  series = ["STND", "SOFT", "STANDARD"]
+  fenetre = [400, 40]
+  nombre = 24
+  repli = true
