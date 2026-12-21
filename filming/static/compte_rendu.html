@@ -71,12 +71,13 @@
     </div>
     <div class="films-livret" id="zone-ajouts" hidden>
       <div class="barre"><strong>Images Myrian</strong>
-        <span class="secondaire">Images ciblées envoyées par le radiologue. Cochez, déplacez avec ◀ ▶, choisissez la fenêtre.</span>
+        <span class="secondaire">Glissez une image dans une case (ou cliquez l'image puis la case). Chaque image est centrée dans sa case.</span>
         <span class="espace"></span>
-        <label>Pages <select id="ajouts-par-page"><option value="1">1 image par page</option><option value="4">4 images par page</option></select></label>
         <label>Placer <select id="ajouts-placement"><option value="avant">avant les films</option><option value="apres">après les films</option></select></label>
+        <button type="button" id="ajouts-page-plus">+ Ajouter une page</button>
       </div>
-      <div id="bande-ajouts" class="bande-films"></div>
+      <div id="bande-ajouts" class="bande-films palette"></div>
+      <div id="pages-ajouts" class="pages-ajouts"></div>
     </div>
     <div id="historique" class="historique secondaire"></div>
     <iframe id="cadre" title="Aperçu du livret"></iframe>

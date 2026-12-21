@@ -41,11 +41,29 @@ def test_references_ko_ordre_sans_doublon():
     assert ajouts.references_ko(t) == ["1.2.3", "1.2.4"]
 
 
-def test_composer_4_par_page():
-    ims = [Image.new("L", (512, 512), 200) for _ in range(5)]
-    pages = ajouts.composer(ims, 4)
-    assert len(pages) == 2 and pages[0].size == (1700, 2400)
-    assert ajouts.composer(ims, 1) == ims
+def test_mise_en_page_libre_centree():
+    im = Image.new("RGB", (400, 100), "white")  # image tres large
+    pages = ajouts.composer_pages({7: im, 8: im}, [
+        {"disposition": "3a", "cases": [7, None, 8]}, {"disposition": "4", "cases": [None] * 4}])
+    assert len(pages) == 1  # une page vide n'est pas imprimee
+    pg = pages[0]
+    assert pg.size == (ajouts.PAGE_L, ajouts.PAGE_H)
+    # case 1 (moitie haute) : image centree verticalement -> noir en haut de case, blanc au milieu
+    assert pg.getpixel((ajouts.PAGE_L // 2, 30)) == (0, 0, 0)
+    assert pg.getpixel((ajouts.PAGE_L // 2, ajouts.PAGE_H // 4)) == (255, 255, 255)
+    # case 2 vide (bas gauche) ; case 3 (bas droite) occupee
+    assert pg.getpixel((ajouts.PAGE_L // 4, 3 * ajouts.PAGE_H // 4)) == (0, 0, 0)
+    assert pg.getpixel((3 * ajouts.PAGE_L // 4, 3 * ajouts.PAGE_H // 4)) == (255, 255, 255)
+
+
+def test_valider_pages():
+    import pytest
+    assert ajouts.valider_pages([{"disposition": "2h", "cases": [1]}], {1}) == [{"disposition": "2h", "cases": [1, None]}]
+    with pytest.raises(ValueError):
+        ajouts.valider_pages([{"disposition": "5x5", "cases": []}], {1})
+    with pytest.raises(ValueError):
+        ajouts.valider_pages([{"disposition": "1", "cases": [99]}], {1})
+    assert [p["disposition"] for p in ajouts.disposition_auto([1, 2, 3, 4, 5, 6, 7])] == ["4", "3a"]
 
 
 def test_livret_avec_page_en_memoire(suivi_test):
@@ -154,24 +172,35 @@ def test_api_livret_avec_images_myrian(cfg_test, orthanc_test, suivi_test):
     app = creer_app(dataclasses.replace(cfg_test, myrian_aet=AET_MYRIAN), demarrer_suivi=False)
     with TestClient(app) as c:
         j = c.get(f"/api/examens/{uid}/ajouts").json()
-        assert len(j["images"]) == 3 and j["mise"] == {"par_page": 1, "placement": "avant"}
+        assert len(j["images"]) == 3 and j["mise"]["placement"] == "avant"
+        assert j["mise"]["pages"] == [{"disposition": "3a", "cases": [x["id"] for x in j["images"]]}]
         assert c.get(f"/api/ajouts/{j['images'][0]['id']}/vignette.png").status_code == 200
-        # aucun film : le livret se fait avec les seules images Myrian, 4 par page
-        imgs = [{"id": a["id"], "exclu": False, "fenetre": "cerveau"} for a in reversed(j["images"])]
-        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": {"par_page": 4, "placement": "apres"}})
-        assert r.status_code == 200 and r.json()["images"][0]["id"] == imgs[0]["id"]
+        # aucun film : le livret se fait avec les seules images Myrian ; 3 images sur une page + 1 seule sur une autre
+        ids = [a["id"] for a in j["images"]]
+        imgs = [{"id": i, "fenetre": "cerveau"} for i in ids]
+        mise = {"placement": "apres", "pages": [{"disposition": "3h", "cases": ids},
+                                               {"disposition": "1", "cases": [ids[0]]},
+                                               {"disposition": "4", "cases": [None] * 4}]}
+        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise})
+        assert r.status_code == 200 and r.json()["mise"]["pages"][0]["disposition"] == "3h"
         p = c.get(f"/api/examens/{uid}/livret/plan").json()
-        assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_ajouts"] == 1 and p["pages"] % 4 == 0
+        assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_ajouts"] == 2 and p["pages"] % 4 == 0
         pdf = c.get(f"/api/examens/{uid}/livret.pdf")
         assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
         # liste incomplete ou fenetre inconnue : refus
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs[:1]}).status_code == 400
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs[:1], "mise": mise}).status_code == 400
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": {"pages": [
+            {"disposition": "1", "cases": [123456]}]}}).status_code == 400
         imgs[0]["fenetre"] = "rouge"
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs}).status_code == 400
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 400
         # regle un seul examen : une image d'un autre examen glissee dans le dossier est refusee
         ex2 = synth.cerebral(nom="TEST^AUTRE", pid="1248078")
         envoi.envoyer(synth.generer(ex2), H, PORT_DICOM_TEST)
         autre = attendre_stable(suivi_test, ex2.study_uid)
         inst = orthanc_test.get(f"/studies/{autre['orthanc_id']}/instances")[0]["ID"]
         suivi_test.base.ajouter_images(uid, [{"instance_id": inst, "source": "image"}])
+        intrus = max(a["id"] for a in suivi_test.base.ajouts(uid))
+        mise["pages"][1]["cases"] = [intrus]
+        imgs.append({"id": intrus}); imgs[0]["fenetre"] = "auto"
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 200
         assert c.get(f"/api/examens/{uid}/livret.pdf").status_code == 409

@@ -55,8 +55,8 @@ ip = "192.168.1.213"
 # vers VITAFILM (port 11112). Elles s'ajoutent au livret de l'examen.
 # ip : adresse du serveur / PC Myrian (ouvre le pare-feu pour elle seule).
 # aet : nom DICOM utilise par Myrian pour envoyer (facultatif, sert a reconnaitre ses images).
-ip = "A_RELEVER"
-aet = ""
+ip = "192.168.1.200"
+aet = "DBMS"
 
 [disque]
 # Alerte affichee sous ce seuil d'espace libre (Go).

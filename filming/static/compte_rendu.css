@@ -90,8 +90,20 @@ button.principal { background: #2e7d32; color: #fff; border: 0; }
 .fautes .resume { align-self: flex-start; font-size: .78rem; border: 0; background: #fdecea; color: #b71c1c; border-radius: 10px; padding: .05rem .55rem; cursor: pointer; }
 .fautes .resume.ok { background: #e8f5e9; color: #1b5e20; cursor: default; }
 
-/* Images Myrian */
+/* Images Myrian : mise en page libre */
 .vf select { width: 100px; font-size: .72rem; color: #222; background: #fff; }
-#zone-ajouts .barre label { font-size: .8rem; }
-#zone-ajouts .barre select { color: #222; background: #fff; }
+.vf.choisie img { border-color: #e65100; }
 #zone-ajouts { margin-top: .5rem; }
+#zone-ajouts .barre label { font-size: .8rem; }
+#zone-ajouts .barre select, #zone-ajouts button { color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }
+.pages-ajouts { display: flex; gap: .8rem; flex-wrap: wrap; padding: .4rem 0; }
+.page-aj { width: 230px; display: flex; flex-direction: column; gap: .3rem; font-size: .78rem; }
+.page-aj .entete-page { display: flex; flex-direction: column; gap: .2rem; font-weight: 700; }
+.page-aj .entete-page select { font-weight: 400; font-size: .75rem; }
+.page-aj .feuille { position: relative; width: 100%; background: #000; outline: 6px solid #fff; box-shadow: 0 0 0 7px var(--ligne); }
+.page-aj .case { position: absolute; box-sizing: border-box; border: 1px dashed #555; display: flex; align-items: center; justify-content: center; }
+.page-aj .case.vide { color: #888; cursor: pointer; }
+.page-aj .case.survol { border: 2px solid #e65100; background: rgba(230, 81, 0, .15); }
+.page-aj .case img { max-width: 94%; max-height: 94%; object-fit: contain; cursor: grab; }
+.page-aj .case .vider { position: absolute; top: 2px; right: 2px; padding: 0 .3rem; font-size: .75rem; line-height: 1.2; }
+.page-aj .cmd { display: flex; justify-content: space-between; }

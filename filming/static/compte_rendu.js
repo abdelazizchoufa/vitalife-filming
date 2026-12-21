@@ -412,9 +412,10 @@ $("bande-films").addEventListener("change", (ev) => {
   enregistrerFilms();
 });
 
-// --- Images Myrian (images ciblees du radiologue) ---------------------------------
+// --- Images Myrian : mise en page libre (decoupage, placement, centrage) -------------
 const NOMS_FENETRES = { auto: "Auto (Myrian)", molles: "Parties molles", poumon: "Poumon", os: "Os", cerveau: "Cerveau", foie: "Foie" };
-let ajouts = { images: [], mise: { par_page: 1, placement: "avant" }, fenetres: [] };
+let ajouts = { images: [], mise: { placement: "avant", pages: [] }, fenetres: [], dispositions: {}, page: [1746, 2400] };
+let choisie = null; // image cliquee dans la palette, en attente d'une case
 
 async function chargerAjouts() {
   const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/ajouts`);
@@ -423,29 +424,49 @@ async function chargerAjouts() {
   dessinerAjouts();
 }
 
+const vignette = (id) => { const a = ajouts.images.find((x) => x.id === id); return a ? `/api/ajouts/${id}/vignette.png?fenetre=${a.fenetre}` : ""; };
+
 function dessinerAjouts() {
   $("zone-ajouts").hidden = !ajouts.images.length;
-  $("ajouts-par-page").value = String(ajouts.mise.par_page);
   $("ajouts-placement").value = ajouts.mise.placement;
-  const n = ajouts.images.length;
-  $("bande-ajouts").innerHTML = ajouts.images.map((a, i) => `<div class="vf ${a.exclu ? "exclu" : ""}">
-      <img src="/api/ajouts/${a.id}/vignette.png?fenetre=${a.fenetre}" alt="Image Myrian ${i + 1}" loading="lazy">
-      <div class="cmd">
-        <button type="button" data-aj="${i}" data-dep="-1" ${i === 0 ? "disabled" : ""} title="Avancer">◀</button>
-        <label title="Garder dans le livret"><input type="checkbox" data-aj="${i}" data-garder ${a.exclu ? "" : "checked"}></label>
-        <button type="button" data-aj="${i}" data-dep="1" ${i === n - 1 ? "disabled" : ""} title="Reculer">▶</button>
-      </div>
-      <select data-aj="${i}" data-fenetre title="Fenêtre (images en niveaux de gris)">${ajouts.fenetres.map((f) =>
+  const usage = {};
+  ajouts.mise.pages.forEach((pg) => pg.cases.forEach((c) => { if (c != null) usage[c] = (usage[c] || 0) + 1; }));
+  $("bande-ajouts").innerHTML = ajouts.images.map((a) => `<div class="vf ${usage[a.id] ? "" : "exclu"} ${choisie === a.id ? "choisie" : ""}">
+      <img src="${vignette(a.id)}" alt="Image Myrian" draggable="true" data-img="${a.id}" title="Glisser vers une case, ou cliquer puis cliquer une case">
+      <select data-aj="${a.id}" data-fenetre title="Fenêtre (images en niveaux de gris seulement)">${ajouts.fenetres.map((f) =>
         `<option value="${f}" ${f === a.fenetre ? "selected" : ""}>${NOMS_FENETRES[f] || f}</option>`).join("")}</select>
-      <span class="num">${a.exclu ? "retirée" : (a.source === "image_cle" ? "image clé" : "image")}</span>
+      <span class="num">${usage[a.id] ? "placée" : "non imprimée"}</span>
     </div>`).join("");
+  const [PL, PH] = ajouts.page, n = ajouts.mise.pages.length;
+  $("pages-ajouts").innerHTML = ajouts.mise.pages.map((pg, i) => {
+    const d = ajouts.dispositions[pg.disposition];
+    const cases = d.cases.map(([x, y, w, h], k) => {
+      const id = pg.cases[k];
+      return `<div class="case ${id == null ? "vide" : ""}" data-page="${i}" data-case="${k}"
+          style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%">
+        ${id == null ? `<span>${k + 1}</span>` : `<img src="${vignette(id)}" alt="" draggable="true" data-de-page="${i}" data-de-case="${k}">
+          <button type="button" class="vider" data-page="${i}" data-case="${k}" title="Retirer de la case">×</button>`}
+      </div>`;
+    }).join("");
+    return `<div class="page-aj">
+      <div class="entete-page">Page Myrian ${i + 1}
+        <select data-dispo="${i}">${Object.entries(ajouts.dispositions).map(([k, v]) =>
+          `<option value="${k}" ${k === pg.disposition ? "selected" : ""}>${v.libelle}</option>`).join("")}</select></div>
+      <div class="feuille" style="aspect-ratio:${PL}/${PH}">${cases}</div>
+      <div class="cmd">
+        <button type="button" data-dep-page="${i}" data-sens="-1" ${i === 0 ? "disabled" : ""} title="Page avant">◀</button>
+        <button type="button" data-suppr-page="${i}" title="Supprimer la page">Supprimer</button>
+        <button type="button" data-dep-page="${i}" data-sens="1" ${i === n - 1 ? "disabled" : ""} title="Page après">▶</button>
+      </div>
+    </div>`;
+  }).join("") || `<span class="secondaire">Aucune page : cliquez « + Ajouter une page ».</span>`;
 }
 
 async function enregistrerAjouts() {
   const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/ajouts`, {
     method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ images: ajouts.images, utilisateur: $("utilisateur").value.trim(),
-      mise: { par_page: +$("ajouts-par-page").value, placement: $("ajouts-placement").value } }) });
+      mise: { placement: $("ajouts-placement").value, pages: ajouts.mise.pages } }) });
   const j = await r.json();
   if (!r.ok) { message(j.detail || "Enregistrement impossible.", true); await chargerAjouts(); return; }
   ajouts = j;
@@ -454,22 +475,70 @@ async function enregistrerAjouts() {
   afficherPlan();
 }
 
-$("bande-ajouts").addEventListener("click", (ev) => {
-  const b = ev.target.closest("button[data-dep]");
-  if (!b) return;
-  const i = +b.dataset.aj, j = i + +b.dataset.dep;
-  [ajouts.images[i], ajouts.images[j]] = [ajouts.images[j], ajouts.images[i]];
+function placer(id, page, k) {
+  ajouts.mise.pages[page].cases[k] = id;
+  choisie = null;
+  enregistrerAjouts();
+}
+
+function changerDispo(i, d) {
+  const pg = ajouts.mise.pages[i];
+  const gardees = pg.cases.filter((c) => c != null);
+  const n = ajouts.dispositions[d].cases.length;
+  pg.disposition = d;
+  pg.cases = Array.from({ length: n }, (_, k) => (k < gardees.length ? gardees[k] : null));
+  if (gardees.length > n) message(`${gardees.length - n} image(s) retirée(s) de cette page (pas assez de cases).`, true);
+  enregistrerAjouts();
+}
+
+// Glisser-deposer : depuis la palette, ou d'une case vers une autre (echange)
+$("zone-ajouts").addEventListener("dragstart", (ev) => {
+  const im = ev.target.closest("img[data-img], img[data-de-page]");
+  if (!im) return;
+  ev.dataTransfer.setData("text/plain", JSON.stringify(im.dataset.img ? { id: +im.dataset.img }
+    : { page: +im.dataset.dePage, k: +im.dataset.deCase }));
+});
+$("pages-ajouts").addEventListener("dragover", (ev) => { if (ev.target.closest(".case")) { ev.preventDefault(); ev.target.closest(".case").classList.add("survol"); } });
+$("pages-ajouts").addEventListener("dragleave", (ev) => { const c = ev.target.closest(".case"); if (c) c.classList.remove("survol"); });
+$("pages-ajouts").addEventListener("drop", (ev) => {
+  const c = ev.target.closest(".case");
+  if (!c) return;
+  ev.preventDefault();
+  let src; try { src = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch { return; }
+  const i = +c.dataset.page, k = +c.dataset.case;
+  if (src.id != null) return placer(src.id, i, k);
+  const pages = ajouts.mise.pages;
+  [pages[i].cases[k], pages[src.page].cases[src.k]] = [pages[src.page].cases[src.k], pages[i].cases[k]];
   enregistrerAjouts();
 });
-$("bande-ajouts").addEventListener("change", (ev) => {
-  const c = ev.target.closest("input[data-garder]");
-  if (c) ajouts.images[+c.dataset.aj].exclu = !c.checked;
-  const f = ev.target.closest("select[data-fenetre]");
-  if (f) ajouts.images[+f.dataset.aj].fenetre = f.value;
-  if (c || f) enregistrerAjouts();
+
+$("zone-ajouts").addEventListener("click", (ev) => {
+  const im = ev.target.closest("img[data-img]");
+  if (im) { choisie = choisie === +im.dataset.img ? null : +im.dataset.img; dessinerAjouts(); return; }
+  const v = ev.target.closest("button.vider");
+  if (v) { ajouts.mise.pages[+v.dataset.page].cases[+v.dataset.case] = null; enregistrerAjouts(); return; }
+  const c = ev.target.closest(".case");
+  if (c && choisie != null) { placer(choisie, +c.dataset.page, +c.dataset.case); return; }
+  const dep = ev.target.closest("button[data-dep-page]");
+  if (dep) {
+    const i = +dep.dataset.depPage, j = i + +dep.dataset.sens, p = ajouts.mise.pages;
+    [p[i], p[j]] = [p[j], p[i]];
+    enregistrerAjouts(); return;
+  }
+  const sup = ev.target.closest("button[data-suppr-page]");
+  if (sup) { ajouts.mise.pages.splice(+sup.dataset.supprPage, 1); enregistrerAjouts(); }
 });
-$("ajouts-par-page").addEventListener("change", enregistrerAjouts);
+$("zone-ajouts").addEventListener("change", (ev) => {
+  const f = ev.target.closest("select[data-fenetre]");
+  if (f) { ajouts.images.find((a) => a.id === +f.dataset.aj).fenetre = f.value; enregistrerAjouts(); return; }
+  const d = ev.target.closest("select[data-dispo]");
+  if (d) changerDispo(+d.dataset.dispo, d.value);
+});
 $("ajouts-placement").addEventListener("change", enregistrerAjouts);
+$("ajouts-page-plus").addEventListener("click", () => {
+  ajouts.mise.pages.push({ disposition: "4", cases: [null, null, null, null] });
+  enregistrerAjouts();
+});
 
 // Editeur : apercu calcule par le serveur avec les memes formules que le livret
 let ed = null;

@@ -272,30 +272,45 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
     from . import ajouts as ajouts_mod
 
     def _mise_ajouts(uid: str) -> dict:
+        """Mise en page choisie : {placement, pages:[{disposition, cases:[id|None]}]}.
+        Sans choix enregistre : les images dans l'ordre, par 4 au plus."""
         m = json.loads(base.lire_etat(f"ajouts_mise:{uid}", "{}") or "{}")
-        return {"par_page": 4 if m.get("par_page") == 4 else 1,
-                "placement": "apres" if m.get("placement") == "apres" else "avant"}
+        ids = [] if uid.startswith("ris:") else [a["id"] for a in base.ajouts(uid)]
+        pages = m.get("pages")
+        if pages is None:
+            pages = ajouts_mod.disposition_auto(ids)
+        else:
+            try:
+                pages = ajouts_mod.valider_pages(pages, set(ids))
+            except ValueError:
+                pages = ajouts_mod.disposition_auto(ids)
+        return {"placement": "apres" if m.get("placement") == "apres" else "avant", "pages": pages}
 
     def _ajouts_gardes(uid: str) -> list[dict]:
+        """Images Myrian placees dans au moins une case (les autres ne sont pas imprimees)."""
         if uid.startswith("ris:"):
             return []
-        return [a for a in base.ajouts(uid) if not a["exclu"]]
+        places = {c for pg in _mise_ajouts(uid)["pages"] for c in pg["cases"] if c is not None}
+        return [a for a in base.ajouts(uid) if a["id"] in places]
+
+    def _nb_pages_ajouts(uid: str) -> int:
+        return sum(1 for pg in _mise_ajouts(uid)["pages"] if any(c is not None for c in pg["cases"]))
 
     def _pages_livret(uid: str) -> list:
-        """Pages d'images du livret : films du scanner + images ajoutees (Myrian), un seul examen."""
+        """Pages d'images du livret : films du scanner + pages composees d'images Myrian, un seul examen."""
         films = _films_examen(uid)
         gardes = _ajouts_gardes(uid)
         if not gardes:
             return films
-        images = []
+        images = {}
         for a in gardes:
             # Regle : une planche ne contient que des images de cet examen (verifie avant chaque rendu).
             t = orthanc.get(f"/instances/{a['instance_id']}/simplified-tags")
             if (t.get("StudyInstanceUID") or "") != uid:
                 raise HTTPException(409, "Image ajoutée d'un autre examen détectée : livret refusé.")
-            images.append(ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre")))
+            images[a["id"]] = ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre"))
         m = _mise_ajouts(uid)
-        pages = ajouts_mod.composer(images, m["par_page"])
+        pages = ajouts_mod.composer_pages(images, m["pages"])
         return pages + films if m["placement"] == "avant" else films + pages
 
     @app.get("/api/examens/{study_uid}/ajouts")
@@ -303,8 +318,10 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         _dossier_ou_404(study_uid)
         lst = [] if study_uid.startswith("ris:") else base.ajouts(study_uid)
         return {"mise": _mise_ajouts(study_uid), "fenetres": list(ajouts_mod.FENETRES),
+                "dispositions": {k: {"libelle": v[0], "cases": v[1]} for k, v in ajouts_mod.DISPOSITIONS.items()},
+                "page": [ajouts_mod.PAGE_L, ajouts_mod.PAGE_H],
                 "images": [{"id": a["id"], "source": a["source"], "recu_le": a["recu_le"],
-                            "exclu": bool(a["exclu"]), "fenetre": a["fenetre"] or "auto"} for a in lst]}
+                            "fenetre": a["fenetre"] or "auto"} for a in lst]}
 
     @app.put("/api/examens/{study_uid}/ajouts")
     def regler_ajouts(study_uid: str, corps: dict):
@@ -316,12 +333,16 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         if any((a.get("fenetre") or "auto") not in ajouts_mod.FENETRES for a in liste):
             raise HTTPException(400, "Fenêtre inconnue.")
         mise = corps.get("mise") or {}
+        try:
+            pages = ajouts_mod.valider_pages(mise.get("pages") or [], connus)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
         base.regler_ajouts(liste)
         base.ecrire_etat(f"ajouts_mise:{study_uid}", json.dumps(
-            {"par_page": 4 if mise.get("par_page") == 4 else 1,
-             "placement": "apres" if mise.get("placement") == "apres" else "avant"}))
+            {"placement": "apres" if mise.get("placement") == "apres" else "avant", "pages": pages}))
+        places = {c for pg in pages for c in pg["cases"] if c is not None}
         base.journaliser("livret_ajouts", study_uid,
-                         f"{sum(not a.get('exclu') for a in liste)} image(s) ajoutee(s) gardee(s) sur {len(liste)}",
+                         f"{len(places)} image(s) Myrian placee(s) sur {sum(1 for pg in pages if any(pg['cases']))} page(s)",
                          utilisateur=corps.get("utilisateur") or None)
         return lire_ajouts(study_uid)
 
@@ -445,8 +466,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         gardes = _ajouts_gardes(study_uid)
         if not films and not gardes:
             raise HTTPException(400, "Aucun film ni image ajoutée : le livret n'aurait pas d'images.")
-        par_page = _mise_ajouts(study_uid)["par_page"]
-        n_ajouts = -(-len(gardes) // par_page)
+        n_ajouts = _nb_pages_ajouts(study_uid) if gardes else 0
         plan = livret_mod.pages_livret(films + [None] * n_ajouts)
         cr = base.compte_rendu(study_uid) or {}
         return {"pages": len(plan), "films": len(films), "ajouts": len(gardes), "pages_ajouts": n_ajouts,

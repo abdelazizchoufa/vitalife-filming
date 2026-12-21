@@ -134,19 +134,74 @@ def rendre(orthanc, instance_id: str, fenetre: str | None = None, max_px: int = 
     return im
 
 
-def composer(images: list[Image.Image], par_page: int, largeur: int = 1700, hauteur: int = 2400) -> list[Image.Image]:
-    """Regroupe les images en pages : 1 par page (inchangees) ou 4 par page (grille 2 x 2 sur fond noir)."""
-    if par_page <= 1:
-        return list(images)
+def _grille(lignes: int, colonnes: int) -> list[tuple[float, float, float, float]]:
+    return [(c / colonnes, l / lignes, 1 / colonnes, 1 / lignes) for l in range(lignes) for c in range(colonnes)]
+
+
+# Decoupages de page : nom -> (libelle, cases en fractions de la zone image : x, y, largeur, hauteur)
+DISPOSITIONS: dict[str, tuple[str, list]] = {
+    "1": ("1 image", _grille(1, 1)),
+    "2h": ("2 images, l'une sous l'autre", _grille(2, 1)),
+    "2v": ("2 images côte à côte", _grille(1, 2)),
+    "3h": ("3 images, une sous l'autre", _grille(3, 1)),
+    "3a": ("3 images : 1 grande en haut, 2 en bas", [(0, 0, 1, .5), (0, .5, .5, .5), (.5, .5, .5, .5)]),
+    "3b": ("3 images : 2 en haut, 1 grande en bas", [(0, 0, .5, .5), (.5, 0, .5, .5), (0, .5, 1, .5)]),
+    "4": ("4 images (2 × 2)", _grille(2, 2)),
+    "4h": ("4 images, l'une sous l'autre", _grille(4, 1)),
+    "6": ("6 images (2 × 3)", _grille(3, 2)),
+    "8": ("8 images (2 × 4)", _grille(4, 2)),
+    "9": ("9 images (3 × 3)", _grille(3, 3)),
+    "12": ("12 images (3 × 4)", _grille(4, 3)),
+}
+
+# Zone image d'une page du livret (memes proportions que dans livret.page_image)
+PAGE_L, PAGE_H = 1746, 2400
+
+
+def disposition_auto(ids: list) -> list[dict]:
+    """Mise en page par defaut : les images dans l'ordre, par 4 au plus, decoupage adapte au nombre."""
     pages = []
-    cl, ch, ecart = largeur // 2, hauteur // 2, 12
-    for i in range(0, len(images), 4):
+    for i in range(0, len(ids), 4):
+        lot = ids[i:i + 4]
+        d = {1: "1", 2: "2h", 3: "3a", 4: "4"}[len(lot)]
+        pages.append({"disposition": d, "cases": list(lot)})
+    return pages
+
+
+def valider_pages(pages: list[dict], ids_connus: set) -> list[dict]:
+    """Controle la mise en page envoyee par l'ecran ; leve ValueError si elle est incoherente."""
+    propres = []
+    for pg in pages:
+        d = pg.get("disposition")
+        if d not in DISPOSITIONS:
+            raise ValueError("Découpage de page inconnu.")
+        n = len(DISPOSITIONS[d][1])
+        cases = list(pg.get("cases") or [])[:n]
+        cases += [None] * (n - len(cases))
+        cases = [None if c in (None, "") else int(c) for c in cases]
+        if any(c is not None and c not in ids_connus for c in cases):
+            raise ValueError("Image inconnue dans la mise en page : rechargez la page.")
+        propres.append({"disposition": d, "cases": cases})
+    return propres
+
+
+def composer_pages(images: dict, pages: list[dict], largeur: int = PAGE_L, hauteur: int = PAGE_H,
+                   ecart: int = 14) -> list[Image.Image]:
+    """Une image de page par page non vide. Chaque image est centree dans sa case, sans deformation."""
+    sorties = []
+    for pg in pages:
+        if not any(c is not None for c in pg["cases"]):
+            continue
         page = Image.new("RGB", (largeur, hauteur), "black")
-        for k, im in enumerate(images[i:i + 4]):
-            x0, y0 = (k % 2) * cl, (k // 2) * ch
-            e = min((cl - ecart) / im.width, (ch - ecart) / im.height)
+        for (fx, fy, fl, fh), ident in zip(DISPOSITIONS[pg["disposition"]][1], pg["cases"]):
+            if ident is None or ident not in images:
+                continue
+            im = images[ident]
+            x0, y0 = round(fx * largeur), round(fy * hauteur)
+            cl, ch = round(fl * largeur) - ecart, round(fh * hauteur) - ecart
+            e = min(cl / im.width, ch / im.height)
             v = im.convert("RGB").resize((max(1, round(im.width * e)), max(1, round(im.height * e))),
                                          Image.Resampling.LANCZOS)
-            page.paste(v, (x0 + (cl - v.width) // 2, y0 + (ch - v.height) // 2))
-        pages.append(page)
-    return pages
+            page.paste(v, (x0 + ecart // 2 + (cl - v.width) // 2, y0 + ecart // 2 + (ch - v.height) // 2))
+        sorties.append(page)
+    return sorties
