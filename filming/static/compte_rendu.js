@@ -424,7 +424,10 @@ async function chargerAjouts() {
   dessinerAjouts();
 }
 
-const vignette = (id) => { const a = ajouts.images.find((x) => x.id === id); return a ? `/api/ajouts/${id}/vignette.png?fenetre=${a.fenetre}` : ""; };
+const vignette = (id) => {
+  const a = ajouts.images.find((x) => x.id === id);
+  return a ? `/api/ajouts/${id}/vignette.png?fenetre=${a.fenetre}&r=${encodeURIComponent(JSON.stringify(a.reglages || {}))}` : "";
+};
 
 function dessinerAjouts() {
   $("zone-ajouts").hidden = !ajouts.images.length;
@@ -435,6 +438,7 @@ function dessinerAjouts() {
       <img src="${vignette(a.id)}" alt="Image Myrian" draggable="true" data-img="${a.id}" title="Glisser vers une case, ou cliquer puis cliquer une case">
       <select data-aj="${a.id}" data-fenetre title="Fenêtre (images en niveaux de gris seulement)">${ajouts.fenetres.map((f) =>
         `<option value="${f}" ${f === a.fenetre ? "selected" : ""}>${NOMS_FENETRES[f] || f}</option>`).join("")}</select>
+      <button type="button" data-ajuster-aj="${a.id}" title="Luminosité, contraste, rotation, recadrage">Ajuster${a.reglages ? " ✓" : ""}</button>
       <span class="num">${usage[a.id] ? "placée" : "non imprimée"}</span>
     </div>`).join("");
   const [PL, PH] = ajouts.page, n = ajouts.mise.pages.length;
@@ -513,6 +517,8 @@ $("pages-ajouts").addEventListener("drop", (ev) => {
 });
 
 $("zone-ajouts").addEventListener("click", (ev) => {
+  const aj = ev.target.closest("button[data-ajuster-aj]");
+  if (aj) { ouvrirEditeurAjout(+aj.dataset.ajusterAj); return; }
   const im = ev.target.closest("img[data-img]");
   if (im) { choisie = choisie === +im.dataset.img ? null : +im.dataset.img; dessinerAjouts(); return; }
   const v = ev.target.closest("button.vider");
@@ -544,7 +550,9 @@ $("ajouts-page-plus").addEventListener("click", () => {
 let ed = null;
 function rendu(sansCadre) {
   const r = encodeURIComponent(JSON.stringify(ed.reglages));
-  $("ef-img").src = `/api/films/${encodeURIComponent(ed.film.id)}/rendu.png?r=${r}&sans_recadrage=${sansCadre ? 1 : 0}`;
+  $("ef-img").src = ed.ajout
+    ? `/api/ajouts/${ed.ajout.id}/vignette.png?fenetre=${ed.ajout.fenetre}&taille=1100&r=${r}&sans_recadrage=${sansCadre ? 1 : 0}`
+    : `/api/films/${encodeURIComponent(ed.film.id)}/rendu.png?r=${r}&sans_recadrage=${sansCadre ? 1 : 0}`;
 }
 function majCurseurs() {
   const g = ed.reglages;
@@ -562,6 +570,15 @@ function montrerCadre() {
 }
 function ouvrirEditeur(i) {
   ed = { i, film: filmsLivret[i], reglages: { ...(filmsLivret[i].reglages || {}) }, trace: false, traceVisible: false };
+  ouvrirDialogue();
+}
+function ouvrirEditeurAjout(id) {
+  const a = ajouts.images.find((x) => x.id === id);
+  if (!a) return;
+  ed = { ajout: a, reglages: { ...(a.reglages || {}) }, trace: false, traceVisible: false };
+  ouvrirDialogue();
+}
+function ouvrirDialogue() {
   majCurseurs();
   $("ef-aide").hidden = true;
   rendu(false);
@@ -616,8 +633,10 @@ $("ef-ok").addEventListener("click", () => {
   for (const [k, neutre] of [["luminosite", 1], ["contraste", 1], ["rotation", 0]]) if (!g[k] || g[k] === neutre) delete g[k];
   const rc = g.recadrage;
   if (rc && (rc[2] - rc[0] < 0.03 || rc[3] - rc[1] < 0.03)) delete g.recadrage;
-  filmsLivret[ed.i].reglages = Object.keys(g).length ? g : null;
+  const final = Object.keys(g).length ? g : null;
   $("editeur-film").close();
+  if (ed.ajout) { ed.ajout.reglages = final; enregistrerAjouts(); return; }
+  filmsLivret[ed.i].reglages = final;
   enregistrerFilms();
 });
 

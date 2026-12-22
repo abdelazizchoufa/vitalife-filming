@@ -308,10 +308,42 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             t = orthanc.get(f"/instances/{a['instance_id']}/simplified-tags")
             if (t.get("StudyInstanceUID") or "") != uid:
                 raise HTTPException(409, "Image ajoutée d'un autre examen détectée : livret refusé.")
-            images[a["id"]] = ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre"))
+            images[a["id"]] = livret_mod.appliquer_reglages(
+                ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre")), _reglages_ajout(a))
         m = _mise_ajouts(uid)
         pages = ajouts_mod.composer_pages(images, m["pages"])
         return pages + films if m["placement"] == "avant" else films + pages
+
+    def _reglages_ajout(a: dict) -> dict | None:
+        try:
+            return json.loads(a["reglages"]) if a.get("reglages") else None
+        except ValueError:
+            return None
+
+    def _valider_reglages(r) -> dict | None:
+        """Reglages globaux de la copie imprimee (luminosite, contraste, rotation, recadrage)."""
+        if not r:
+            return None
+        if not isinstance(r, dict) or set(r) - {"luminosite", "contraste", "rotation", "recadrage"}:
+            raise HTTPException(400, "Réglages illisibles.")
+        try:
+            out = {}
+            if r.get("luminosite") is not None:
+                out["luminosite"] = min(2.0, max(0.3, float(r["luminosite"])))
+            if r.get("contraste") is not None:
+                out["contraste"] = min(3.0, max(0.3, float(r["contraste"])))
+            if r.get("rotation"):
+                out["rotation"] = int(r["rotation"]) % 360
+                if out["rotation"] % 90:
+                    raise ValueError
+            if r.get("recadrage"):
+                rc = [min(1.0, max(0.0, float(v))) for v in r["recadrage"]]
+                if len(rc) != 4:
+                    raise ValueError
+                out["recadrage"] = rc
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Réglages illisibles.")
+        return out or None
 
     @app.get("/api/examens/{study_uid}/ajouts")
     def lire_ajouts(study_uid: str):
@@ -321,7 +353,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 "dispositions": {k: {"libelle": v[0], "cases": v[1]} for k, v in ajouts_mod.DISPOSITIONS.items()},
                 "page": [ajouts_mod.PAGE_L, ajouts_mod.PAGE_H],
                 "images": [{"id": a["id"], "source": a["source"], "recu_le": a["recu_le"],
-                            "fenetre": a["fenetre"] or "auto"} for a in lst]}
+                            "fenetre": a["fenetre"] or "auto", "reglages": _reglages_ajout(a)} for a in lst]}
 
     @app.put("/api/examens/{study_uid}/ajouts")
     def regler_ajouts(study_uid: str, corps: dict):
@@ -332,6 +364,8 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             raise HTTPException(400, "La liste des images ne correspond pas au dossier : rechargez la page.")
         if any((a.get("fenetre") or "auto") not in ajouts_mod.FENETRES for a in liste):
             raise HTTPException(400, "Fenêtre inconnue.")
+        for a in liste:
+            a["reglages"] = _valider_reglages(a.get("reglages"))
         mise = corps.get("mise") or {}
         try:
             pages = ajouts_mod.valider_pages(mise.get("pages") or [], connus)
@@ -347,13 +381,23 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         return lire_ajouts(study_uid)
 
     @app.get("/api/ajouts/{ident}/vignette.png")
-    def vignette_ajout(ident: int, fenetre: str = "auto"):
+    def vignette_ajout(ident: int, fenetre: str = "auto", r: str = "", taille: int = 360, sans_recadrage: bool = False):
+        """Vignette ou apercu (memes calculs que le livret). r = reglages en JSON ; sans r, ceux enregistres."""
         a = base.ajout(ident)
         if not a:
             raise HTTPException(404, "Image inconnue")
         if fenetre not in ajouts_mod.FENETRES:
             raise HTTPException(400, "Fenêtre inconnue.")
-        im = ajouts_mod.rendre(orthanc, a["instance_id"], fenetre, max_px=360)
+        try:
+            reglages = _valider_reglages(json.loads(r)) if r else _reglages_ajout(a)
+        except ValueError:
+            raise HTTPException(400, "Réglages illisibles.")
+        if reglages and sans_recadrage:
+            reglages = {k: v for k, v in reglages.items() if k != "recadrage"} or None
+        im = ajouts_mod.rendre(orthanc, a["instance_id"], fenetre, max_px=max(120, min(taille, 2000)))
+        im = livret_mod.appliquer_reglages(im, reglages)
+        if taille > 360:
+            im = livret_mod.courbe_papier(im, float(cfg.centre.get("gamma_films", 1.0)))
         buf = io.BytesIO()
         im.save(buf, format="PNG")
         return Response(buf.getvalue(), media_type="image/png")

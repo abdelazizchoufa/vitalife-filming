@@ -107,3 +107,4 @@ button.principal { background: #2e7d32; color: #fff; border: 0; }
 .page-aj .case img { max-width: 94%; max-height: 94%; object-fit: contain; cursor: grab; }
 .page-aj .case .vider { position: absolute; top: 2px; right: 2px; padding: 0 .3rem; font-size: .75rem; line-height: 1.2; }
 .page-aj .cmd { display: flex; justify-content: space-between; }
+.vf button[data-ajuster-aj] { font-size: .72rem; color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }

@@ -237,6 +237,9 @@ class Base:
                            ("livret_exclu", "INTEGER"), ("livret_rang", "REAL"), ("reglages", "TEXT")]:
             if nom not in cols:
                 self.cx.execute(f"ALTER TABLE films ADD COLUMN {nom} {type_}")
+        cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(ajouts)")}
+        if cols and "reglages" not in cols:
+            self.cx.execute("ALTER TABLE ajouts ADD COLUMN reglages TEXT")
         cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(demandes)")}
         for nom in ("numero", "adresse_par"):
             if nom not in cols:
@@ -449,11 +452,13 @@ class Base:
         return dict(r) if r else None
 
     def regler_ajouts(self, images: list[dict]) -> None:
-        """images : [{id, exclu, fenetre}] dans l'ordre voulu."""
+        """images : [{id, exclu, fenetre, reglages}] dans l'ordre voulu."""
         with self.verrou:
             for rang, im in enumerate(images):
-                self.cx.execute("UPDATE ajouts SET rang=?, exclu=?, fenetre=? WHERE id=?",
-                                (rang, 1 if im.get("exclu") else 0, im.get("fenetre") or None, int(im["id"])))
+                rg = im.get("reglages")
+                self.cx.execute("UPDATE ajouts SET rang=?, exclu=?, fenetre=?, reglages=? WHERE id=?",
+                                (rang, 1 if im.get("exclu") else 0, im.get("fenetre") or None,
+                                 json.dumps(rg) if rg else None, int(im["id"])))
 
     def film(self, ident: str) -> dict | None:
         r = self.cx.execute("SELECT * FROM films WHERE id=?", (ident,)).fetchone()

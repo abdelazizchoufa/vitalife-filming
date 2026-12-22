@@ -183,6 +183,17 @@ def test_api_livret_avec_images_myrian(cfg_test, orthanc_test, suivi_test):
                                                {"disposition": "4", "cases": [None] * 4}]}
         r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise})
         assert r.status_code == 200 and r.json()["mise"]["pages"][0]["disposition"] == "3h"
+        # reglages de la copie imprimee : enregistres, appliques a l'apercu, refuses s'ils sont invalides
+        imgs[1]["reglages"] = {"luminosite": 1.3, "contraste": 1.6, "rotation": 90}
+        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise})
+        assert r.status_code == 200
+        assert next(x for x in r.json()["images"] if x["id"] == ids[1])["reglages"]["contraste"] == 1.6
+        v0 = c.get(f"/api/ajouts/{ids[1]}/vignette.png?fenetre=cerveau&r={{}}").content
+        v1 = c.get(f"/api/ajouts/{ids[1]}/vignette.png?fenetre=cerveau").content
+        assert v0 != v1
+        imgs[1]["reglages"] = {"rotation": 45}
+        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 400
+        imgs[1]["reglages"] = {"contraste": 1.6}
         p = c.get(f"/api/examens/{uid}/livret/plan").json()
         assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_ajouts"] == 2 and p["pages"] % 4 == 0
         pdf = c.get(f"/api/examens/{uid}/livret.pdf")
