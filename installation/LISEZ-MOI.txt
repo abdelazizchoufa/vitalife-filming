@@ -106,6 +106,20 @@ IMAGES CIBLEES DEPUIS MYRIAN
    le pare-feu s'ouvre pour cette adresse seulement.
 3. Le radiologue selectionne ses images (ou ses images cles) et les envoie vers VITAFILM.
    Elles doivent appartenir au meme examen (meme StudyInstanceUID).
-4. Dans l'ecran du compte rendu, la zone "Images Myrian" apparait :
-   cocher / deplacer / choisir la fenetre, 1 ou 4 images par page, avant ou apres les films.
+4. Dans l'ecran du compte rendu, zone "Composition du livret" : films du scanner et
+   images Myrian sont dans la meme palette.
+
+COMPOSITION DU LIVRET (ecran du compte rendu)
+---------------------------------------------
+- Chaque page : choisir un decoupage (1 a 12 cases) ou le personnaliser :
+  tirer les traits orange pour changer la taille des cases, boutons au survol d'une case
+  (remplir la case / image entiere, retirer, ajouter une case ou une ligne, supprimer la case).
+- Glisser une image dans une case (ou cliquer l'image puis la case) ; glisser d'une case a
+  l'autre pour echanger ; glisser une case vers la palette pour la vider.
+- Pages : deplacer, dupliquer, supprimer, ajouter. Une page vide n'est pas imprimee.
+- Annuler (ou Ctrl+Z) revient en arriere. "Mise en page par defaut" : un film par page.
+- Ajuster : luminosite, contraste, rotation, recadrage (copie imprimee seulement).
+- Corbeille (icone poubelle) : retire un film ou une image de l'examen ; rien n'est efface,
+  "Restaurer" le remet a sa place.
+- Un film ou une image qui arrive apres coup est ajoute automatiquement a la fin.
 Les images d'origine ne sont jamais modifiees.
