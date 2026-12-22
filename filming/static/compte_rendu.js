@@ -102,8 +102,7 @@ async function charger() {
   afficherSource();
   rafraichirApercu();
   afficherPlan();
-  chargerFilms();
-  chargerAjouts();
+  chargerCompo();
   afficherHistorique();
   for (const k of champs) verifier(k);
 }
@@ -355,204 +354,341 @@ async function afficherPlan() {
   if (r && r.ok) $("nb-films").textContent = planEnTexte(await r.json());
 }
 
-// --- Films du livret : choix, ordre, reglages globaux --------------------------------
-let filmsLivret = [];
-
-async function chargerFilms() {
-  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/livret/films`);
-  if (!r.ok) return;
-  filmsLivret = await r.json();
-  dessinerFilms();
-}
-
-function dessinerFilms() {
-  let n = 2;
-  $("bande-films").innerHTML = filmsLivret.map((f, i) => {
-    const page = f.exclu ? "retiré" : `page ${++n}`;
-    const regle = f.reglages && Object.keys(f.reglages).length;
-    return `<div class="vf ${f.exclu ? "exclu" : ""} ${regle ? "regle" : ""}">
-      <img src="/api/films/${encodeURIComponent(f.id)}/vignette.png" alt="Film ${i + 1}" data-ajuster="${i}" title="Cliquer pour ajuster">
-      <div class="cmd">
-        <button type="button" data-film="${i}" data-dep="-1" ${i === 0 ? "disabled" : ""} title="Avancer">◀</button>
-        <label title="Garder dans le livret"><input type="checkbox" data-film="${i}" data-garder ${f.exclu ? "" : "checked"}></label>
-        <button type="button" data-film="${i}" data-dep="1" ${i === filmsLivret.length - 1 ? "disabled" : ""} title="Reculer">▶</button>
-      </div>
-      <span class="num">${page}</span>${regle ? `<span class="secondaire">ajusté</span>` : ""}
-    </div>`;
-  }).join("") || `<span class="secondaire">Aucun film reçu pour ce patient.</span>`;
-}
-
-async function enregistrerFilms() {
-  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/livret/films`, {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ films: filmsLivret, utilisateur: $("utilisateur").value.trim() }) });
-  const j = await r.json();
-  if (!r.ok) { message(j.detail || "Enregistrement impossible.", true); await chargerFilms(); return; }
-  filmsLivret = j;
-  dessinerFilms();
-  rafraichirApercu();
-  afficherPlan();
-}
-
-$("bande-films").addEventListener("click", (ev) => {
-  const b = ev.target.closest("button[data-dep]");
-  if (b) {
-    const i = +b.dataset.film, j = i + +b.dataset.dep;
-    [filmsLivret[i], filmsLivret[j]] = [filmsLivret[j], filmsLivret[i]];
-    enregistrerFilms();
-    return;
-  }
-  const img = ev.target.closest("img[data-ajuster]");
-  if (img) ouvrirEditeur(+img.dataset.ajuster);
-});
-$("bande-films").addEventListener("change", (ev) => {
-  const c = ev.target.closest("input[data-garder]");
-  if (!c) return;
-  filmsLivret[+c.dataset.film].exclu = !c.checked;
-  enregistrerFilms();
-});
-
-// --- Images Myrian : mise en page libre (decoupage, placement, centrage) -------------
+// --- Composition du livret : films du scanner et images Myrian, pages libres ----------
 const NOMS_FENETRES = { auto: "Auto (Myrian)", molles: "Parties molles", poumon: "Poumon", os: "Os", cerveau: "Cerveau", foie: "Foie" };
-let ajouts = { images: [], mise: { placement: "avant", pages: [] }, fenetres: [], dispositions: {}, page: [1746, 2400] };
-let choisie = null; // image cliquee dans la palette, en attente d'une case
+let compo = { pages: [], presets: {}, page: [1746, 2400], fenetres: [], films: [], ajouts: [], corbeille: [] };
+let choisie = null;          // image cliquee dans la palette, en attente d'une case
+const annulations = [];      // etats precedents des pages (bouton Annuler)
 
-async function chargerAjouts() {
-  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/ajouts`);
+const elements = () => [...compo.films, ...compo.ajouts];
+const element = (ref) => elements().find((e) => e.ref === ref) || compo.corbeille.find((e) => e.ref === ref);
+// Numero stable (ordre d'arrivee, corbeille comprise) : "Film 2" reste "Film 2" meme si le 1 est retire.
+let numeros = {};
+function numeroter() {
+  numeros = {};
+  const tous = [...compo.films, ...compo.ajouts, ...compo.corbeille];
+  const films = tous.filter((e) => e.ref.startsWith("f:")).sort((a, b) => (a.recu_le + a.id).localeCompare(b.recu_le + b.id));
+  const ajs = tous.filter((e) => e.ref.startsWith("a:")).sort((a, b) => a.id - b.id);
+  films.forEach((e, i) => { numeros[e.ref] = `Film ${i + 1}`; });
+  ajs.forEach((e, i) => { numeros[e.ref] = `Myrian ${i + 1}`; });
+}
+const nomElement = (e) => (e ? numeros[e.ref] || "" : "");
+function srcVignette(e) {
+  if (!e) return "";
+  const r = encodeURIComponent(JSON.stringify(e.reglages || {}));
+  return e.ref.startsWith("f:")
+    ? (e.reglages ? `/api/films/${encodeURIComponent(e.id)}/rendu.png?taille=320&r=${r}` : `/api/films/${encodeURIComponent(e.id)}/vignette.png`)
+    : `/api/ajouts/${e.id}/vignette.png?fenetre=${e.fenetre}&r=${r}`;
+}
+const copie = (x) => JSON.parse(JSON.stringify(x));
+
+async function chargerCompo() {
+  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/composition`);
   if (!r.ok) return;
-  ajouts = await r.json();
-  dessinerAjouts();
+  compo = await r.json();
+  numeroter();
+  dessinerCompo();
 }
 
-const vignette = (id) => {
-  const a = ajouts.images.find((x) => x.id === id);
-  return a ? `/api/ajouts/${id}/vignette.png?fenetre=${a.fenetre}&r=${encodeURIComponent(JSON.stringify(a.reglages || {}))}` : "";
-};
+let minuterieApercu = null;
+function apercuPlusTard() {
+  clearTimeout(minuterieApercu);
+  minuterieApercu = setTimeout(() => { rafraichirApercu(); afficherPlan(); }, 700);
+}
 
-function dessinerAjouts() {
-  $("zone-ajouts").hidden = !ajouts.images.length;
-  $("ajouts-placement").value = ajouts.mise.placement;
-  const usage = {};
-  ajouts.mise.pages.forEach((pg) => pg.cases.forEach((c) => { if (c != null) usage[c] = (usage[c] || 0) + 1; }));
-  $("bande-ajouts").innerHTML = ajouts.images.map((a) => `<div class="vf ${usage[a.id] ? "" : "exclu"} ${choisie === a.id ? "choisie" : ""}">
-      <img src="${vignette(a.id)}" alt="Image Myrian" draggable="true" data-img="${a.id}" title="Glisser vers une case, ou cliquer puis cliquer une case">
-      <select data-aj="${a.id}" data-fenetre title="Fenêtre (images en niveaux de gris seulement)">${ajouts.fenetres.map((f) =>
-        `<option value="${f}" ${f === a.fenetre ? "selected" : ""}>${NOMS_FENETRES[f] || f}</option>`).join("")}</select>
-      <button type="button" data-ajuster-aj="${a.id}" title="Luminosité, contraste, rotation, recadrage">Ajuster${a.reglages ? " ✓" : ""}</button>
-      <span class="num">${usage[a.id] ? "placée" : "non imprimée"}</span>
-    </div>`).join("");
-  const [PL, PH] = ajouts.page, n = ajouts.mise.pages.length;
-  $("pages-ajouts").innerHTML = ajouts.mise.pages.map((pg, i) => {
-    const d = ajouts.dispositions[pg.disposition];
-    const cases = d.cases.map(([x, y, w, h], k) => {
-      const id = pg.cases[k];
-      return `<div class="case ${id == null ? "vide" : ""}" data-page="${i}" data-case="${k}"
-          style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%">
-        ${id == null ? `<span>${k + 1}</span>` : `<img src="${vignette(id)}" alt="" draggable="true" data-de-page="${i}" data-de-case="${k}">
-          <button type="button" class="vider" data-page="${i}" data-case="${k}" title="Retirer de la case">×</button>`}
-      </div>`;
-    }).join("");
-    return `<div class="page-aj">
-      <div class="entete-page">Page Myrian ${i + 1}
-        <select data-dispo="${i}">${Object.entries(ajouts.dispositions).map(([k, v]) =>
-          `<option value="${k}" ${k === pg.disposition ? "selected" : ""}>${v.libelle}</option>`).join("")}</select></div>
-      <div class="feuille" style="aspect-ratio:${PL}/${PH}">${cases}</div>
+async function enregistrerCompo(avant) {
+  if (avant) { annulations.push(avant); if (annulations.length > 50) annulations.shift(); }
+  $("compo-annuler").disabled = !annulations.length;
+  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/composition`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pages: compo.pages, utilisateur: $("utilisateur").value.trim() }) });
+  const j = await r.json();
+  if (!r.ok) { message(j.detail || "Enregistrement impossible.", true); await chargerCompo(); return; }
+  compo = j;
+  numeroter();
+  dessinerCompo();
+  apercuPlusTard();
+}
+// Toute modification passe par ici : on garde l'etat d'avant pour pouvoir annuler.
+function modifier(fn) {
+  const avant = copie(compo.pages);
+  fn(compo.pages);
+  choisie = null;
+  enregistrerCompo(avant);
+}
+
+function lignesPreset(cle, refs) {
+  const p = copie(compo.presets[cle].lignes);
+  let i = 0;
+  p.forEach((l) => l.cases.forEach((c) => { c.ref = i < refs.length ? refs[i] : null; i++; }));
+  return { lignes: p };
+}
+const casesDe = (pg) => pg.lignes.flatMap((l) => l.cases);
+function presetDe(pg) {
+  const forme = JSON.stringify(pg.lignes.map((l) => [l.h.toFixed(3), l.cases.map((c) => c.w.toFixed(3))]));
+  return Object.keys(compo.presets).find((k) => JSON.stringify(compo.presets[k].lignes.map((l) =>
+    [l.h.toFixed(3), l.cases.map((c) => c.w.toFixed(3))])) === forme) || "";
+}
+
+function dessinerCompo() {
+  // Numero imprime : 3 pour la 1re page remplie (apres couverture et compte rendu) ; les pages vides ne sont pas imprimees.
+  const numPage = [];
+  let np = 3;
+  compo.pages.forEach((pg, i) => { numPage[i] = casesDe(pg).some((c) => c.ref) ? np++ : null; });
+  const pagesDe = {};
+  compo.pages.forEach((pg, i) => casesDe(pg).forEach((c) => { if (c.ref) (pagesDe[c.ref] = pagesDe[c.ref] || new Set()).add(numPage[i]); }));
+  // Palette : tout ce que l'examen contient
+  $("palette").innerHTML = elements().map((e) => {
+    const ou = pagesDe[e.ref] ? "page " + [...pagesDe[e.ref]].join(", ") : "non imprimé";
+    return `<div class="vf ${pagesDe[e.ref] ? "" : "exclu"} ${choisie === e.ref ? "choisie" : ""}">
+      <img src="${srcVignette(e)}" alt="" draggable="true" data-ref="${e.ref}" title="Glisser vers une case, ou cliquer puis cliquer une case">
+      <span class="num">${nomElement(e)}${e.reglages ? " ✓" : ""}</span><span class="ou">${ou}</span>
+      ${e.ref.startsWith("a:") ? `<select data-fenetre="${e.ref}" title="Fenêtre (images en niveaux de gris seulement)">${compo.fenetres.map((f) =>
+        `<option value="${f}" ${f === e.fenetre ? "selected" : ""}>${NOMS_FENETRES[f] || f}</option>`).join("")}</select>` : ""}
+      <div class="cmd"><button type="button" data-ajuster="${e.ref}" title="Luminosité, contraste, rotation, recadrage">Ajuster</button>
+        <button type="button" data-corbeille="${e.ref}" title="Mettre à la corbeille (restaurable)">🗑</button></div>
+    </div>`;
+  }).join("") || `<span class="secondaire">Aucun film ni image Myrian pour cet examen.</span>`;
+
+  const [PL, PH] = compo.page, n = compo.pages.length;
+  $("pages-compo").innerHTML = compo.pages.map((pg, i) => {
+    let html = "", y = 0;
+    pg.lignes.forEach((l, li) => {
+      let x = 0;
+      l.cases.forEach((c, ci) => {
+        const e = c.ref ? element(c.ref) : null;
+        html += `<div class="case ${c.ref ? "" : "vide"} ${c.mode === "remplir" ? "remplir" : ""}" data-page="${i}" data-l="${li}" data-c="${ci}"
+            style="left:${x * 100}%;top:${y * 100}%;width:${c.w * 100}%;height:${l.h * 100}%">
+          ${c.ref ? `<img src="${srcVignette(e)}" alt="" draggable="true" data-de="${i},${li},${ci}" title="${nomElement(e)}">` : `<span>vide</span>`}
+          <div class="outils-case">
+            ${c.ref ? `<button type="button" data-act="mode" title="${c.mode === "remplir" ? "Image entière" : "Remplir la case (zoom)"}">${c.mode === "remplir" ? "⊡" : "⤢"}</button>
+              <button type="button" data-act="vider" title="Retirer l'image de la case">×</button>` : ""}
+            <button type="button" data-act="col" title="Ajouter une case à droite">⇥</button>
+            <button type="button" data-act="ligne" title="Ajouter une ligne en dessous">⤓</button>
+            ${casesDe(pg).length > 1 ? `<button type="button" data-act="suppr" title="Supprimer cette case">⌫</button>` : ""}
+          </div>
+        </div>`;
+        if (ci > 0) html += `<div class="sep sep-v" data-page="${i}" data-l="${li}" data-c="${ci}" style="left:${x * 100}%;top:${y * 100}%;height:${l.h * 100}%" title="Tirer pour changer la largeur"></div>`;
+        x += c.w;
+      });
+      if (li > 0) html += `<div class="sep sep-h" data-page="${i}" data-l="${li}" style="top:${y * 100}%" title="Tirer pour changer la hauteur"></div>`;
+      y += l.h;
+    });
+    const pr = presetDe(pg);
+    return `<div class="page-aj ${numPage[i] ? "" : "page-vide"}">
+      <div class="entete-page">${numPage[i] ? `Page ${numPage[i]}` : "Page vide : non imprimée"}
+        <select data-preset="${i}"><option value="" ${pr ? "" : "selected"} disabled>Découpage personnalisé</option>${Object.entries(compo.presets).map(([k, v]) =>
+          `<option value="${k}" ${k === pr ? "selected" : ""}>${v.libelle}</option>`).join("")}</select></div>
+      <div class="feuille" style="aspect-ratio:${PL}/${PH}">${html}</div>
       <div class="cmd">
         <button type="button" data-dep-page="${i}" data-sens="-1" ${i === 0 ? "disabled" : ""} title="Page avant">◀</button>
-        <button type="button" data-suppr-page="${i}" title="Supprimer la page">Supprimer</button>
+        <button type="button" data-dup-page="${i}" title="Dupliquer la page">Dupliquer</button>
+        <button type="button" data-suppr-page="${i}" title="Supprimer la page (les images restent dans la palette)">Supprimer</button>
         <button type="button" data-dep-page="${i}" data-sens="1" ${i === n - 1 ? "disabled" : ""} title="Page après">▶</button>
       </div>
     </div>`;
-  }).join("") || `<span class="secondaire">Aucune page : cliquez « + Ajouter une page ».</span>`;
+  }).join("") || `<span class="secondaire">Aucune page d'images : cliquez « + Ajouter une page ».</span>`;
+
+  $("corbeille").hidden = !compo.corbeille.length;
+  $("nb-corbeille").textContent = compo.corbeille.length;
+  $("liste-corbeille").innerHTML = compo.corbeille.map((e) => `<div class="vf exclu">
+      <img src="${srcVignette(e)}" alt="">
+      <span class="num">${e.ref.startsWith("f:") ? "Film" : "Myrian"}</span>
+      <span class="ou">retiré le ${new Date(e.corbeille).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}${e.corbeille_par ? " par " + echapper(e.corbeille_par) : ""}</span>
+      <button type="button" data-restaurer="${e.ref}">Restaurer</button></div>`).join("");
+  $("compo-annuler").disabled = !annulations.length;
 }
 
-async function enregistrerAjouts() {
-  const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/ajouts`, {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ images: ajouts.images, utilisateur: $("utilisateur").value.trim(),
-      mise: { placement: $("ajouts-placement").value, pages: ajouts.mise.pages } }) });
-  const j = await r.json();
-  if (!r.ok) { message(j.detail || "Enregistrement impossible.", true); await chargerAjouts(); return; }
-  ajouts = j;
-  dessinerAjouts();
-  rafraichirApercu();
-  afficherPlan();
+// --- Actions -----------------------------------------------------------------------
+function caseDe(el) {
+  const c = el.closest(".case");
+  return c ? { i: +c.dataset.page, l: +c.dataset.l, c: +c.dataset.c } : null;
 }
+function placer(ref, p) { modifier((pages) => { pages[p.i].lignes[p.l].cases[p.c].ref = ref; }); }
 
-function placer(id, page, k) {
-  ajouts.mise.pages[page].cases[k] = id;
-  choisie = null;
-  enregistrerAjouts();
-}
-
-function changerDispo(i, d) {
-  const pg = ajouts.mise.pages[i];
-  const gardees = pg.cases.filter((c) => c != null);
-  const n = ajouts.dispositions[d].cases.length;
-  pg.disposition = d;
-  pg.cases = Array.from({ length: n }, (_, k) => (k < gardees.length ? gardees[k] : null));
-  if (gardees.length > n) message(`${gardees.length - n} image(s) retirée(s) de cette page (pas assez de cases).`, true);
-  enregistrerAjouts();
-}
-
-// Glisser-deposer : depuis la palette, ou d'une case vers une autre (echange)
-$("zone-ajouts").addEventListener("dragstart", (ev) => {
-  const im = ev.target.closest("img[data-img], img[data-de-page]");
-  if (!im) return;
-  ev.dataTransfer.setData("text/plain", JSON.stringify(im.dataset.img ? { id: +im.dataset.img }
-    : { page: +im.dataset.dePage, k: +im.dataset.deCase }));
+$("zone-compo").addEventListener("click", async (ev) => {
+  const t = ev.target;
+  const imP = t.closest("#palette img[data-ref]");
+  if (imP) { choisie = choisie === imP.dataset.ref ? null : imP.dataset.ref; dessinerCompo(); return; }
+  const aj = t.closest("button[data-ajuster]");
+  if (aj) { ouvrirEditeur(aj.dataset.ajuster); return; }
+  const co = t.closest("button[data-corbeille]");
+  if (co) { await corbeille(co.dataset.corbeille, false); return; }
+  const re = t.closest("button[data-restaurer]");
+  if (re) { await corbeille(re.dataset.restaurer, true); return; }
+  const act = t.closest(".outils-case button[data-act]");
+  if (act) {
+    const p = caseDe(act);
+    modifier((pages) => {
+      const pg = pages[p.i], l = pg.lignes[p.l], c = l.cases[p.c];
+      if (act.dataset.act === "vider") c.ref = null;
+      else if (act.dataset.act === "mode") c.mode = c.mode === "remplir" ? "entier" : "remplir";
+      else if (act.dataset.act === "col" && l.cases.length < 6) { c.w /= 2; l.cases.splice(p.c + 1, 0, { w: c.w, ref: null, mode: "entier" }); }
+      else if (act.dataset.act === "ligne" && pg.lignes.length < 6) { l.h /= 2; pg.lignes.splice(p.l + 1, 0, { h: l.h, cases: [{ w: 1, ref: null, mode: "entier" }] }); }
+      else if (act.dataset.act === "suppr") {
+        if (l.cases.length > 1) { const w = c.w; l.cases.splice(p.c, 1); l.cases[Math.max(0, p.c - 1)].w += w; }
+        else { const h = l.h; pg.lignes.splice(p.l, 1); pg.lignes[Math.max(0, p.l - 1)].h += h; }
+      }
+    });
+    return;
+  }
+  const cs = t.closest(".case");
+  if (cs && choisie) { placer(choisie, caseDe(cs)); return; }
+  const dep = t.closest("button[data-dep-page]");
+  if (dep) {
+    const i = +dep.dataset.depPage, j = i + +dep.dataset.sens;
+    modifier((pages) => { [pages[i], pages[j]] = [pages[j], pages[i]]; });
+    return;
+  }
+  const dup = t.closest("button[data-dup-page]");
+  if (dup) { modifier((pages) => { pages.splice(+dup.dataset.dupPage + 1, 0, copie(pages[+dup.dataset.dupPage])); }); return; }
+  const sup = t.closest("button[data-suppr-page]");
+  if (sup) modifier((pages) => { pages.splice(+sup.dataset.supprPage, 1); });
 });
-$("pages-ajouts").addEventListener("dragover", (ev) => { if (ev.target.closest(".case")) { ev.preventDefault(); ev.target.closest(".case").classList.add("survol"); } });
-$("pages-ajouts").addEventListener("dragleave", (ev) => { const c = ev.target.closest(".case"); if (c) c.classList.remove("survol"); });
-$("pages-ajouts").addEventListener("drop", (ev) => {
-  const c = ev.target.closest(".case");
+
+$("zone-compo").addEventListener("change", async (ev) => {
+  const f = ev.target.closest("select[data-fenetre]");
+  if (f) {
+    const e = element(f.dataset.fenetre);
+    e.fenetre = f.value;
+    await enregistrerReglages(e);
+    return;
+  }
+  const pr = ev.target.closest("select[data-preset]");
+  if (pr) {
+    const i = +pr.dataset.preset;
+    const refs = casesDe(compo.pages[i]).map((c) => c.ref).filter(Boolean);
+    const place = compo.presets[pr.value].lignes.reduce((n, l) => n + l.cases.length, 0);
+    if (refs.length > place) message(`${refs.length - place} image(s) retirée(s) de cette page (pas assez de cases). Bouton « Annuler » pour revenir.`, true);
+    modifier((pages) => { pages[i] = lignesPreset(pr.value, refs); });
+  }
+});
+
+$("compo-page-plus").addEventListener("click", () => modifier((pages) => { pages.push(lignesPreset("4", [])); }));
+$("compo-annuler").addEventListener("click", () => {
+  if (!annulations.length) return;
+  const connus = new Set(elements().map((e) => e.ref));
+  compo.pages = annulations.pop();
+  compo.pages.forEach((pg) => casesDe(pg).forEach((c) => { if (c.ref && !connus.has(c.ref)) c.ref = null; }));
+  enregistrerCompo(null);
+});
+$("compo-defaut").addEventListener("click", () => modifier((pages) => {
+  const nv = compo.films.map((f) => lignesPreset("1", [f.ref]));
+  const a = compo.ajouts.map((x) => x.ref);
+  for (let k = 0; k < a.length; k += 4) {
+    const lot = a.slice(k, k + 4);
+    nv.push(lignesPreset({ 1: "1", 2: "2h", 3: "3a", 4: "4" }[lot.length], lot));
+  }
+  pages.splice(0, pages.length, ...nv);
+}));
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && !ev.target.closest("textarea, input")) {
+    ev.preventDefault();
+    $("compo-annuler").click();
+  }
+});
+
+async function corbeille(ref, restaurer) {
+  const e = element(ref);
+  if (!e) return;
+  const url = ref.startsWith("f:") ? `/api/films/${encodeURIComponent(e.id)}/corbeille` : `/api/ajouts/${e.id}/corbeille`;
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ restaurer, utilisateur: $("utilisateur").value.trim() }) });
+  if (!r.ok) { message("Opération impossible.", true); return; }
+  message(restaurer ? `${nomElement(e) || "Élément"} restauré : ajouté à la fin du livret.` : "Mis à la corbeille. Vous pouvez le restaurer en bas de la composition.");
+  await chargerCompo();
+  apercuPlusTard();
+}
+
+async function enregistrerReglages(e) {
+  const url = e.ref.startsWith("f:") ? `/api/films/${encodeURIComponent(e.id)}/reglages` : `/api/ajouts/${e.id}/reglages`;
+  const r = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reglages: e.reglages, fenetre: e.fenetre }) });
+  if (!r.ok) { message("Réglages refusés.", true); await chargerCompo(); return; }
+  dessinerCompo();
+  apercuPlusTard();
+}
+
+// Glisser-deposer : palette -> case (placer), case -> case (echanger), case -> palette (retirer)
+$("zone-compo").addEventListener("dragstart", (ev) => {
+  const im = ev.target.closest("img[data-ref], img[data-de]");
+  if (!im) return;
+  ev.dataTransfer.setData("text/plain", im.dataset.ref ? "ref:" + im.dataset.ref : "de:" + im.dataset.de);
+});
+$("zone-compo").addEventListener("dragover", (ev) => {
+  const c = ev.target.closest(".case, #palette");
   if (!c) return;
   ev.preventDefault();
-  let src; try { src = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch { return; }
-  const i = +c.dataset.page, k = +c.dataset.case;
-  if (src.id != null) return placer(src.id, i, k);
-  const pages = ajouts.mise.pages;
-  [pages[i].cases[k], pages[src.page].cases[src.k]] = [pages[src.page].cases[src.k], pages[i].cases[k]];
-  enregistrerAjouts();
+  c.classList.add("survol");
 });
-
-$("zone-ajouts").addEventListener("click", (ev) => {
-  const aj = ev.target.closest("button[data-ajuster-aj]");
-  if (aj) { ouvrirEditeurAjout(+aj.dataset.ajusterAj); return; }
-  const im = ev.target.closest("img[data-img]");
-  if (im) { choisie = choisie === +im.dataset.img ? null : +im.dataset.img; dessinerAjouts(); return; }
-  const v = ev.target.closest("button.vider");
-  if (v) { ajouts.mise.pages[+v.dataset.page].cases[+v.dataset.case] = null; enregistrerAjouts(); return; }
-  const c = ev.target.closest(".case");
-  if (c && choisie != null) { placer(choisie, +c.dataset.page, +c.dataset.case); return; }
-  const dep = ev.target.closest("button[data-dep-page]");
-  if (dep) {
-    const i = +dep.dataset.depPage, j = i + +dep.dataset.sens, p = ajouts.mise.pages;
-    [p[i], p[j]] = [p[j], p[i]];
-    enregistrerAjouts(); return;
+$("zone-compo").addEventListener("dragleave", (ev) => { const c = ev.target.closest(".case, #palette"); if (c) c.classList.remove("survol"); });
+$("zone-compo").addEventListener("drop", (ev) => {
+  const cible = ev.target.closest(".case, #palette");
+  if (!cible) return;
+  ev.preventDefault();
+  cible.classList.remove("survol");
+  const d = ev.dataTransfer.getData("text/plain");
+  const src = d.startsWith("de:") ? d.slice(3).split(",").map(Number) : null;
+  if (cible.id === "palette") {
+    if (src) modifier((pages) => { pages[src[0]].lignes[src[1]].cases[src[2]].ref = null; });
+    return;
   }
-  const sup = ev.target.closest("button[data-suppr-page]");
-  if (sup) { ajouts.mise.pages.splice(+sup.dataset.supprPage, 1); enregistrerAjouts(); }
-});
-$("zone-ajouts").addEventListener("change", (ev) => {
-  const f = ev.target.closest("select[data-fenetre]");
-  if (f) { ajouts.images.find((a) => a.id === +f.dataset.aj).fenetre = f.value; enregistrerAjouts(); return; }
-  const d = ev.target.closest("select[data-dispo]");
-  if (d) changerDispo(+d.dataset.dispo, d.value);
-});
-$("ajouts-placement").addEventListener("change", enregistrerAjouts);
-$("ajouts-page-plus").addEventListener("click", () => {
-  ajouts.mise.pages.push({ disposition: "4", cases: [null, null, null, null] });
-  enregistrerAjouts();
+  const p = caseDe(cible);
+  if (d.startsWith("ref:")) return placer(d.slice(4), p);
+  if (!src) return;
+  modifier((pages) => {
+    const a = pages[p.i].lignes[p.l].cases[p.c], b = pages[src[0]].lignes[src[1]].cases[src[2]];
+    [a.ref, b.ref] = [b.ref, a.ref];
+    [a.mode, b.mode] = [b.mode, a.mode];
+  });
 });
 
-// Editeur : apercu calcule par le serveur avec les memes formules que le livret
+// Traits entre les cases : changer la taille en tirant
+$("pages-compo").addEventListener("pointerdown", (ev) => {
+  const sep = ev.target.closest(".sep");
+  if (!sep) return;
+  ev.preventDefault();
+  const i = +sep.dataset.page, li = +sep.dataset.l, avant = copie(compo.pages);
+  const pg = compo.pages[i];
+  const feuille = sep.closest(".feuille").getBoundingClientRect();
+  const horiz = sep.classList.contains("sep-h");
+  const ci = +sep.dataset.c;
+  const MIN = 0.08;
+  const bouger = (e) => {
+    if (horiz) {
+      const a = pg.lignes[li - 1], b = pg.lignes[li];
+      const debut = pg.lignes.slice(0, li - 1).reduce((s, l) => s + l.h, 0);
+      const pos = Math.min(1, Math.max(0, (e.clientY - feuille.top) / feuille.height));
+      const tot = a.h + b.h;
+      a.h = Math.min(tot - MIN, Math.max(MIN, pos - debut));
+      b.h = tot - a.h;
+    } else {
+      const l = pg.lignes[li], a = l.cases[ci - 1], b = l.cases[ci];
+      const debut = l.cases.slice(0, ci - 1).reduce((s, c) => s + c.w, 0);
+      const pos = Math.min(1, Math.max(0, (e.clientX - feuille.left) / feuille.width));
+      const tot = a.w + b.w;
+      a.w = Math.min(tot - MIN, Math.max(MIN, pos - debut));
+      b.w = tot - a.w;
+    }
+    dessinerCompo();
+  };
+  const fin = () => {
+    window.removeEventListener("pointermove", bouger);
+    window.removeEventListener("pointerup", fin);
+    enregistrerCompo(avant);
+  };
+  window.addEventListener("pointermove", bouger);
+  window.addEventListener("pointerup", fin);
+});
+
+// --- Editeur de reglages (films et images Myrian) : apercu calcule par le serveur -----
 let ed = null;
 function rendu(sansCadre) {
   const r = encodeURIComponent(JSON.stringify(ed.reglages));
-  $("ef-img").src = ed.ajout
-    ? `/api/ajouts/${ed.ajout.id}/vignette.png?fenetre=${ed.ajout.fenetre}&taille=1100&r=${r}&sans_recadrage=${sansCadre ? 1 : 0}`
-    : `/api/films/${encodeURIComponent(ed.film.id)}/rendu.png?r=${r}&sans_recadrage=${sansCadre ? 1 : 0}`;
+  const e = ed.el, sc = sansCadre ? 1 : 0;
+  $("ef-img").src = e.ref.startsWith("f:")
+    ? `/api/films/${encodeURIComponent(e.id)}/rendu.png?r=${r}&sans_recadrage=${sc}`
+    : `/api/ajouts/${e.id}/vignette.png?fenetre=${e.fenetre}&taille=1100&r=${r}&sans_recadrage=${sc}`;
 }
 function majCurseurs() {
   const g = ed.reglages;
@@ -568,17 +704,10 @@ function montrerCadre() {
   Object.assign(rect.style, { left: rc[0] * 100 + "%", top: rc[1] * 100 + "%",
     width: (rc[2] - rc[0]) * 100 + "%", height: (rc[3] - rc[1]) * 100 + "%" });
 }
-function ouvrirEditeur(i) {
-  ed = { i, film: filmsLivret[i], reglages: { ...(filmsLivret[i].reglages || {}) }, trace: false, traceVisible: false };
-  ouvrirDialogue();
-}
-function ouvrirEditeurAjout(id) {
-  const a = ajouts.images.find((x) => x.id === id);
-  if (!a) return;
-  ed = { ajout: a, reglages: { ...(a.reglages || {}) }, trace: false, traceVisible: false };
-  ouvrirDialogue();
-}
-function ouvrirDialogue() {
+function ouvrirEditeur(ref) {
+  const e = element(ref);
+  if (!e) return;
+  ed = { el: e, reglages: { ...(e.reglages || {}) }, trace: false, traceVisible: false };
   majCurseurs();
   $("ef-aide").hidden = true;
   rendu(false);
@@ -633,11 +762,9 @@ $("ef-ok").addEventListener("click", () => {
   for (const [k, neutre] of [["luminosite", 1], ["contraste", 1], ["rotation", 0]]) if (!g[k] || g[k] === neutre) delete g[k];
   const rc = g.recadrage;
   if (rc && (rc[2] - rc[0] < 0.03 || rc[3] - rc[1] < 0.03)) delete g.recadrage;
-  const final = Object.keys(g).length ? g : null;
+  ed.el.reglages = Object.keys(g).length ? g : null;
   $("editeur-film").close();
-  if (ed.ajout) { ed.ajout.reglages = final; enregistrerAjouts(); return; }
-  filmsLivret[ed.i].reglages = final;
-  enregistrerFilms();
+  enregistrerReglages(ed.el);
 });
 
 // --- Historique d'impression ---------------------------------------------------------

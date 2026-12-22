@@ -108,3 +108,26 @@ button.principal { background: #2e7d32; color: #fff; border: 0; }
 .page-aj .case .vider { position: absolute; top: 2px; right: 2px; padding: 0 .3rem; font-size: .75rem; line-height: 1.2; }
 .page-aj .cmd { display: flex; justify-content: space-between; }
 .vf button[data-ajuster-aj] { font-size: .72rem; color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }
+
+/* Composition du livret */
+.aide-compo { margin: .1rem 0 .2rem; font-size: .75rem; }
+#zone-compo .barre button, #zone-compo .cmd button, #zone-compo .vf select { color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; font-size: .75rem; }
+#zone-compo .barre button:disabled, #zone-compo .cmd button:disabled { opacity: .4; }
+#palette.survol { outline: 2px dashed #e65100; }
+.vf .ou { font-size: .68rem; color: #666; text-align: center; }
+.vf.exclu .ou { color: #b71c1c; font-weight: 700; }
+.pages-ajouts .page-aj { width: 300px; }
+.page-aj .case.remplir img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; }
+.page-aj .case .outils-case { position: absolute; top: 2px; right: 2px; display: none; gap: 2px; z-index: 2; }
+.page-aj .case:hover .outils-case { display: flex; }
+.page-aj .case .outils-case button { padding: 0 .3rem; font-size: .75rem; line-height: 1.3; color: #222; background: #fff; border: 1px solid #999; border-radius: 3px; }
+.page-aj .case { overflow: hidden; }
+.page-aj .sep { position: absolute; z-index: 3; background: rgba(230, 81, 0, .55); }
+.page-aj .sep:hover { background: #e65100; }
+.page-aj .sep-h { left: 0; width: 100%; height: 8px; margin-top: -4px; cursor: row-resize; }
+.page-aj .sep-v { width: 8px; margin-left: -4px; cursor: col-resize; }
+#corbeille { margin-top: .4rem; font-size: .8rem; }
+#corbeille summary { cursor: pointer; }
+#liste-corbeille button { font-size: .72rem; color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }
+.page-aj.page-vide .entete-page { color: #b71c1c; }
+.page-aj.page-vide .feuille { opacity: .6; }

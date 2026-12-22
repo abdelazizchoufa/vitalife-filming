@@ -64,20 +64,20 @@
       <a id="lien-a3" class="bouton" target="_blank">PDF d'impression (A3 livret)</a>
       <button id="imprimer" class="principal" type="button" title="Envoie le livret A3 directement à la Konica (recto-verso, 600 dpi, centré)">Imprimer le livret</button>
     </div>
-    <div class="films-livret">
-      <div class="barre"><strong>Films du livret</strong>
-        <span class="secondaire">Cochez, déplacez avec ◀ ▶, ajustez. Le film reçu n'est jamais modifié.</span></div>
-      <div id="bande-films" class="bande-films"></div>
-    </div>
-    <div class="films-livret" id="zone-ajouts" hidden>
-      <div class="barre"><strong>Images Myrian</strong>
-        <span class="secondaire">Glissez une image dans une case (ou cliquez l'image puis la case). Chaque image est centrée dans sa case.</span>
+    <div class="films-livret" id="zone-compo">
+      <div class="barre"><strong>Composition du livret</strong>
+        <span class="secondaire">Pages après la couverture et le compte rendu.</span>
         <span class="espace"></span>
-        <label>Placer <select id="ajouts-placement"><option value="avant">avant les films</option><option value="apres">après les films</option></select></label>
-        <button type="button" id="ajouts-page-plus">+ Ajouter une page</button>
+        <button type="button" id="compo-annuler" disabled title="Annuler la dernière modification (Ctrl+Z)">↶ Annuler</button>
+        <button type="button" id="compo-page-plus">+ Ajouter une page</button>
+        <button type="button" id="compo-defaut" title="Un film par page, puis les images Myrian par 4">Mise en page par défaut</button>
       </div>
-      <div id="bande-ajouts" class="bande-films palette"></div>
-      <div id="pages-ajouts" class="pages-ajouts"></div>
+      <p class="aide-compo secondaire">Glissez une image dans une case (ou cliquez l'image puis la case) · glissez d'une case à l'autre pour échanger ·
+        tirez les traits orange entre les cases pour changer leur taille · une image qui n'est dans aucune case n'est pas imprimée.</p>
+      <div id="palette" class="bande-films palette"></div>
+      <div id="pages-compo" class="pages-ajouts"></div>
+      <details id="corbeille" hidden><summary>Corbeille (<span id="nb-corbeille"></span>) : éléments retirés de l'examen, rien n'est effacé</summary>
+        <div id="liste-corbeille" class="bande-films"></div></details>
     </div>
     <div id="historique" class="historique secondaire"></div>
     <iframe id="cadre" title="Aperçu du livret"></iframe>

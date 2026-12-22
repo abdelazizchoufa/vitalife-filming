@@ -151,27 +151,55 @@ def test_marge_impression_centree():
     assert len(a3.pages) == 2 and abs(float(a3.pages[0].mediabox.width) - landscape(A3)[0]) < 1
 
 
-def test_choix_ordre_et_reglages_des_films(client, monkeypatch):
+def test_composition_libre_des_films(client, monkeypatch):
     c, base = client
     vus = []
     from filming import livret as lv
     vrai = lv.page_image
-    monkeypatch.setattr(lv, "page_image", lambda cv, ctx, image, n, total, P: (vus.append((image[0].name, image[1], n)), vrai(cv, ctx, image, n, total, P)))
-    films = c.get("/api/examens/9.9.1/livret/films").json()
-    assert [f["id"] for f in films] == ["lv0", "lv1", "lv2"]
-    # lv2 en premier, lv1 retire, lv0 ajuste
-    r = c.put("/api/examens/9.9.1/livret/films", json={"films": [
-        {"id": "lv2"}, {"id": "lv0", "reglages": {"rotation": 90, "contraste": 1.3}}, {"id": "lv1", "exclu": True}]})
-    assert r.status_code == 200
+    monkeypatch.setattr(lv, "page_image", lambda cv, ctx, image, n, total, P: (
+        vus.append((image[0].name if isinstance(image, tuple) else "compo", image[1] if isinstance(image, tuple) else None, n)),
+        vrai(cv, ctx, image, n, total, P)))
+    j = c.get("/api/examens/9.9.1/composition").json()
+    assert [f["id"] for f in j["films"]] == ["lv0", "lv1", "lv2"]
+    # par defaut : un film par page, dans l'ordre d'arrivee
+    assert [pg["lignes"][0]["cases"][0]["ref"] for pg in j["pages"]] == ["f:lv0", "f:lv1", "f:lv2"]
+    # lv2 seul en premier ; puis lv0 et lv1 cote a cote (cases de largeur libre, lv1 remplit sa case)
+    assert c.put("/api/films/lv0/reglages", json={"reglages": {"rotation": 90, "contraste": 1.3}}).status_code == 200
+    pages = [{"lignes": [{"h": 1, "cases": [{"w": 1, "ref": "f:lv2"}]}]},
+             {"lignes": [{"h": 1, "cases": [{"w": 0.7, "ref": "f:lv0"}, {"w": 0.3, "ref": "f:lv1", "mode": "remplir"}]}]},
+             {"lignes": [{"h": 1, "cases": [{"w": 1, "ref": None}]}]}]
+    r = c.put("/api/examens/9.9.1/composition", json={"pages": pages})
+    assert r.status_code == 200 and r.json()["pages"][1]["lignes"][0]["cases"][1]["mode"] == "remplir"
     plan = c.get("/api/examens/9.9.1/livret/plan").json()
-    assert plan["films"] == 2 and plan["pages"] == 8 and plan["blanches"] == 3
+    assert plan["films"] == 3 and plan["pages_images"] == 2 and plan["pages"] == 8 and plan["blanches"] == 3
     assert c.get("/api/examens/9.9.1/livret.pdf").status_code == 200
-    assert [(v[0], v[2]) for v in vus] == [("lv2.png", 3), ("lv0.png", 4)]
-    assert vus[1][1]["rotation"] == 90
-    # liste incomplete ou tout exclu : refuse
-    assert c.put("/api/examens/9.9.1/livret/films", json={"films": [{"id": "lv0"}]}).status_code == 400
-    assert c.put("/api/examens/9.9.1/livret/films", json={"films": [
-        {"id": i, "exclu": True} for i in ("lv0", "lv1", "lv2")]}).status_code == 400
+    assert [(v[0], v[2]) for v in vus] == [("lv2.png", 3), ("compo", 4)]
+    # reference inconnue, mode inconnu, reglages invalides : refus
+    pages[0]["lignes"][0]["cases"][0]["ref"] = "f:inconnu"
+    assert c.put("/api/examens/9.9.1/composition", json={"pages": pages}).status_code == 400
+    pages[0]["lignes"][0]["cases"][0].update(ref="f:lv2", mode="etirer")
+    assert c.put("/api/examens/9.9.1/composition", json={"pages": pages}).status_code == 400
+    assert c.put("/api/films/lv0/reglages", json={"reglages": {"rotation": 45}}).status_code == 400
+    # corbeille : le film disparait du livret et de la palette, rien n'est efface ; restaure, il revient a la fin
+    assert c.post("/api/films/lv1/corbeille", json={"utilisateur": "test"}).status_code == 200
+    j = c.get("/api/examens/9.9.1/composition").json()
+    assert [f["id"] for f in j["films"]] == ["lv0", "lv2"] and [f["id"] for f in j["corbeille"]] == ["lv1"]
+    assert "f:lv1" not in str(j["pages"])
+    assert c.get("/api/examens/9.9.1/livret/plan").json()["films"] == 2
+    # restaure sans rien avoir touche : il reprend sa place, sans doublon
+    assert c.post("/api/films/lv1/corbeille", json={"restaurer": True}).status_code == 200
+    j = c.get("/api/examens/9.9.1/composition").json()
+    assert not j["corbeille"] and str(j["pages"]).count("f:lv1") == 1 and len(j["pages"]) == 3
+    # retire, composition modifiee entre-temps (sa case enregistree vide), puis restaure : ajoute a la fin
+    c.post("/api/films/lv1/corbeille", json={})
+    assert c.put("/api/examens/9.9.1/composition", json={"pages": c.get("/api/examens/9.9.1/composition").json()["pages"]}).status_code == 200
+    c.post("/api/films/lv1/corbeille", json={"restaurer": True})
+    j = c.get("/api/examens/9.9.1/composition").json()
+    assert str(j["pages"]).count("f:lv1") == 1 and j["pages"][-1]["lignes"][0]["cases"][0]["ref"] == "f:lv1"
+    # tout vider : plus d'images, le livret est refuse
+    vide = [{"lignes": [{"h": 1, "cases": [{"w": 1, "ref": None}]}]}]
+    assert c.put("/api/examens/9.9.1/composition", json={"pages": vide}).status_code == 200
+    assert c.get("/api/examens/9.9.1/livret/plan").status_code == 400
     assert c.get("/api/films/lv0/vignette.png").status_code == 200
     r = c.get('/api/films/lv0/rendu.png?r={"rotation":90,"recadrage":[0,0,0.5,0.5]}')
     assert r.status_code == 200

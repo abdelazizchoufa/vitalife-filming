@@ -3,8 +3,10 @@
 
 function planEnTexte(p) {
   const blanches = p.blanches ? `${p.blanches} page(s) blanche(s) avant le dos` : "aucune page blanche";
-  const ajouts = p.ajouts ? `, ${p.ajouts} image(s) Myrian sur ${p.pages_ajouts} page(s)` : "";
-  return `${p.pages} pages : couverture, compte rendu, ${p.films} film(s)${ajouts}, ${blanches}, dos — ${p.feuilles} feuille(s) A3 recto-verso`;
+  const ajouts = p.ajouts ? ` et ${p.ajouts} image(s) Myrian` : "";
+  const oublies = (p.films_total || 0) - p.films + (p.ajouts_total || 0) - (p.ajouts || 0);
+  const reste = oublies > 0 ? ` — ${oublies} non imprimé(s)` : "";
+  return `${p.pages} pages : couverture, compte rendu, ${p.pages_images} page(s) d'images (${p.films} film(s)${ajouts}), ${blanches}, dos — ${p.feuilles} feuille(s) A3 recto-verso${reste}`;
 }
 
 function toastLivret(texte, erreur) {

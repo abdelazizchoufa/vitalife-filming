@@ -234,12 +234,14 @@ class Base:
         for nom, type_ in [("nom_lu", "TEXT"), ("naissance_lu", "TEXT"), ("lu_le", "TEXT"),
                            ("lecture", "TEXT"), ("classement", "TEXT"), ("propose_uid", "TEXT"),
                            ("propose_niveau", "TEXT"), ("propose_motif", "TEXT"), ("ris_id", "TEXT"),
-                           ("livret_exclu", "INTEGER"), ("livret_rang", "REAL"), ("reglages", "TEXT")]:
+                           ("livret_exclu", "INTEGER"), ("livret_rang", "REAL"), ("reglages", "TEXT"),
+                           ("corbeille", "TEXT"), ("corbeille_par", "TEXT")]:
             if nom not in cols:
                 self.cx.execute(f"ALTER TABLE films ADD COLUMN {nom} {type_}")
         cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(ajouts)")}
-        if cols and "reglages" not in cols:
-            self.cx.execute("ALTER TABLE ajouts ADD COLUMN reglages TEXT")
+        for nom in ("reglages", "corbeille", "corbeille_par"):
+            if cols and nom not in cols:
+                self.cx.execute(f"ALTER TABLE ajouts ADD COLUMN {nom} TEXT")
         cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(demandes)")}
         for nom in ("numero", "adresse_par"):
             if nom not in cols:
@@ -431,6 +433,25 @@ class Base:
                                 (rang, 1 if f.get("exclu") else 0,
                                  json.dumps(f.get("reglages") or {}) if f.get("reglages") else None, f["id"]))
 
+    def regler_film(self, ident: str, reglages: dict | None) -> None:
+        with self.verrou:
+            self.cx.execute("UPDATE films SET reglages=? WHERE id=?",
+                            (json.dumps(reglages) if reglages else None, ident))
+
+    def corbeille(self, table: str, ident, utilisateur: str | None, restaurer: bool = False) -> None:
+        """Met un film ou une image Myrian a la corbeille (ou l'en sort). Rien n'est efface."""
+        if table not in ("films", "ajouts"):
+            raise ValueError(table)
+        with self.verrou:
+            self.cx.execute(f"UPDATE {table} SET corbeille=?, corbeille_par=? WHERE id=?",
+                            (None if restaurer else datetime.now().isoformat(timespec="seconds"),
+                             None if restaurer else (utilisateur or None), ident))
+
+    def regler_ajout(self, ident: int, fenetre: str | None, reglages: dict | None) -> None:
+        with self.verrou:
+            self.cx.execute("UPDATE ajouts SET fenetre=?, reglages=? WHERE id=?",
+                            (fenetre or None, json.dumps(reglages) if reglages else None, ident))
+
     # -- images ajoutees (Myrian) ----------------------------------------------
     def ajouter_images(self, study_uid: str, images: list[dict]) -> int:
         """Ajoute les nouvelles images (une image deja connue n'est pas dupliquee). Renvoie le nombre ajoute."""
@@ -446,6 +467,11 @@ class Base:
     def ajouts(self, study_uid: str) -> list[dict]:
         return [dict(r) for r in self.cx.execute(
             "SELECT * FROM ajouts WHERE study_uid=? ORDER BY rang IS NULL, rang, id", (study_uid,))]
+
+    def ajouts_recus(self, jour: str) -> list[dict]:
+        """Images Myrian recues ce jour (AAAA-MM-JJ), hors corbeille."""
+        return [dict(r) for r in self.cx.execute(
+            "SELECT * FROM ajouts WHERE substr(recu_le,1,10)=? AND corbeille IS NULL", (jour,))]
 
     def ajout(self, ident: int) -> dict | None:
         r = self.cx.execute("SELECT * FROM ajouts WHERE id=?", (ident,)).fetchone()

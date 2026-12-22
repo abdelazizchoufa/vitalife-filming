@@ -171,39 +171,39 @@ def test_api_livret_avec_images_myrian(cfg_test, orthanc_test, suivi_test):
     uid = ex["study_uid"]
     app = creer_app(dataclasses.replace(cfg_test, myrian_aet=AET_MYRIAN), demarrer_suivi=False)
     with TestClient(app) as c:
-        j = c.get(f"/api/examens/{uid}/ajouts").json()
-        assert len(j["images"]) == 3 and j["mise"]["placement"] == "avant"
-        assert j["mise"]["pages"] == [{"disposition": "3a", "cases": [x["id"] for x in j["images"]]}]
-        assert c.get(f"/api/ajouts/{j['images'][0]['id']}/vignette.png").status_code == 200
-        # aucun film : le livret se fait avec les seules images Myrian ; 3 images sur une page + 1 seule sur une autre
-        ids = [a["id"] for a in j["images"]]
-        imgs = [{"id": i, "fenetre": "cerveau"} for i in ids]
-        mise = {"placement": "apres", "pages": [{"disposition": "3h", "cases": ids},
-                                               {"disposition": "1", "cases": [ids[0]]},
-                                               {"disposition": "4", "cases": [None] * 4}]}
-        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise})
-        assert r.status_code == 200 and r.json()["mise"]["pages"][0]["disposition"] == "3h"
+        j = c.get(f"/api/examens/{uid}/composition").json()
+        refs = [x["ref"] for x in j["ajouts"]]
+        ids = [x["id"] for x in j["ajouts"]]
+        assert len(refs) == 3 and not j["films"]
+        # par defaut : les 3 images sur une page "1 grande en haut, 2 en bas"
+        assert [cs["ref"] for l in j["pages"][0]["lignes"] for cs in l["cases"]] == refs
+        assert c.get(f"/api/ajouts/{ids[0]}/vignette.png").status_code == 200
+        # aucun film : 3 images l'une sous l'autre, puis la 1re seule sur une page, page vide ignoree
+        pages = [{"lignes": [{"h": 1 / 3, "cases": [{"w": 1, "ref": r}]} for r in refs]},
+                 {"lignes": [{"h": 1, "cases": [{"w": 1, "ref": refs[0], "mode": "remplir"}]}]},
+                 {"lignes": [{"h": 1, "cases": [{"w": 1, "ref": None}]}]}]
+        assert c.put(f"/api/examens/{uid}/composition", json={"pages": pages}).status_code == 200
         # reglages de la copie imprimee : enregistres, appliques a l'apercu, refuses s'ils sont invalides
-        imgs[1]["reglages"] = {"luminosite": 1.3, "contraste": 1.6, "rotation": 90}
-        r = c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise})
-        assert r.status_code == 200
-        assert next(x for x in r.json()["images"] if x["id"] == ids[1])["reglages"]["contraste"] == 1.6
-        v0 = c.get(f"/api/ajouts/{ids[1]}/vignette.png?fenetre=cerveau&r={{}}").content
-        v1 = c.get(f"/api/ajouts/{ids[1]}/vignette.png?fenetre=cerveau").content
+        assert c.put(f"/api/ajouts/{ids[1]}/reglages", json={"fenetre": "cerveau",
+                     "reglages": {"luminosite": 1.3, "contraste": 1.6, "rotation": 90}}).status_code == 200
+        j = c.get(f"/api/examens/{uid}/composition").json()
+        a1 = next(x for x in j["ajouts"] if x["id"] == ids[1])
+        assert a1["reglages"]["contraste"] == 1.6 and a1["fenetre"] == "cerveau"
+        v0 = c.get(f"/api/ajouts/{ids[1]}/vignette.png?r={{}}").content
+        v1 = c.get(f"/api/ajouts/{ids[1]}/vignette.png").content
         assert v0 != v1
-        imgs[1]["reglages"] = {"rotation": 45}
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 400
-        imgs[1]["reglages"] = {"contraste": 1.6}
+        assert c.put(f"/api/ajouts/{ids[1]}/reglages", json={"reglages": {"rotation": 45}}).status_code == 400
+        assert c.put(f"/api/ajouts/{ids[1]}/reglages", json={"fenetre": "rouge"}).status_code == 400
         p = c.get(f"/api/examens/{uid}/livret/plan").json()
-        assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_ajouts"] == 2 and p["pages"] % 4 == 0
+        assert p["films"] == 0 and p["ajouts"] == 3 and p["pages_images"] == 2 and p["pages"] % 4 == 0
         pdf = c.get(f"/api/examens/{uid}/livret.pdf")
         assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-        # liste incomplete ou fenetre inconnue : refus
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs[:1], "mise": mise}).status_code == 400
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": {"pages": [
-            {"disposition": "1", "cases": [123456]}]}}).status_code == 400
-        imgs[0]["fenetre"] = "rouge"
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 400
+        # corbeille d'une image Myrian : retiree des cases, restaurable
+        assert c.post(f"/api/ajouts/{ids[2]}/corbeille", json={}).status_code == 200
+        j = c.get(f"/api/examens/{uid}/composition").json()
+        assert refs[2] not in str(j["pages"]) and [x["ref"] for x in j["corbeille"]] == [refs[2]]
+        assert c.post(f"/api/ajouts/{ids[2]}/corbeille", json={"restaurer": True}).status_code == 200
+        assert refs[2] in str(c.get(f"/api/examens/{uid}/composition").json()["pages"])
         # regle un seul examen : une image d'un autre examen glissee dans le dossier est refusee
         ex2 = synth.cerebral(nom="TEST^AUTRE", pid="1248078")
         envoi.envoyer(synth.generer(ex2), H, PORT_DICOM_TEST)
@@ -211,7 +211,25 @@ def test_api_livret_avec_images_myrian(cfg_test, orthanc_test, suivi_test):
         inst = orthanc_test.get(f"/studies/{autre['orthanc_id']}/instances")[0]["ID"]
         suivi_test.base.ajouter_images(uid, [{"instance_id": inst, "source": "image"}])
         intrus = max(a["id"] for a in suivi_test.base.ajouts(uid))
-        mise["pages"][1]["cases"] = [intrus]
-        imgs.append({"id": intrus}); imgs[0]["fenetre"] = "auto"
-        assert c.put(f"/api/examens/{uid}/ajouts", json={"images": imgs, "mise": mise}).status_code == 200
+        pages[1]["lignes"][0]["cases"][0]["ref"] = f"a:{intrus}"
+        assert c.put(f"/api/examens/{uid}/composition", json={"pages": pages}).status_code == 200
         assert c.get(f"/api/examens/{uid}/livret.pdf").status_code == 409
+
+
+def test_composition_cases_libres():
+    from filming import composition as cp
+    im = Image.new("RGB", (400, 100), "white")  # image tres large
+    pg = cp.valider([{"lignes": [{"h": 0.3, "cases": [{"w": 1, "ref": "a:1"}]},
+                                 {"h": 0.7, "cases": [{"w": 0.25, "ref": "a:1", "mode": "remplir"}, {"w": 0.75, "ref": None}]}]}],
+                    {"a:1"})[0]
+    page = cp.composer(pg, {"a:1": im}, 1000, 1000, ecart=0)
+    assert page.getpixel((500, 5)) == (0, 0, 0)            # image entiere : centree, bandes noires
+    assert page.getpixel((500, 150)) == (255, 255, 255)
+    assert page.getpixel((10, 990)) == (255, 255, 255)     # case remplie jusqu'au bord
+    assert page.getpixel((600, 650)) == (0, 0, 0)          # case vide
+    # tailles minimales et normalisation
+    pg = cp.valider([{"lignes": [{"h": 5, "cases": [{"w": 0.001, "ref": None}, {"w": 1, "ref": None}]}]}], set())[0]
+    assert abs(sum(c["w"] for c in pg["lignes"][0]["cases"]) - 1) < 1e-3 and pg["lignes"][0]["cases"][0]["w"] > 0.07
+    # un element retire (corbeille) devient une case vide quand on relit la composition
+    assert cp.valider([{"lignes": [{"h": 1, "cases": [{"w": 1, "ref": "f:x"}]}]}], set(), tolerer_inconnus=True)[0][
+        "lignes"][0]["cases"][0]["ref"] is None

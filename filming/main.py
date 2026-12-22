@@ -246,7 +246,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         base.journaliser("compte_rendu_valide", study_uid, f"version={r['version']}", utilisateur=v.utilisateur.strip())
         return r
 
-    def _films_dossier(uid: str) -> list[dict]:
+    def _films_dossier(uid: str, corbeille: bool = False) -> list[dict]:
         """Tous les films du dossier, dans l'ordre du livret : ordre choisi s'il existe,
         sinon ordre exact d'arrivee depuis le scanner (1er film recu = page 3)."""
         if uid.startswith("ris:"):
@@ -259,66 +259,104 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             # Regle : un livret ne contient que des images d'un seul examen (verifie cote serveur).
             if any(f["study_uid"] != uid for f in fs):
                 raise HTTPException(409, "Film d'un autre examen détecté : livret refusé.")
+        fs = [f for f in fs if bool(f.get("corbeille")) == corbeille]
         fs.sort(key=lambda f: (f.get("livret_rang") is None, f.get("livret_rang") or 0, f["ordre"]))
         for f in fs:
             f["reglages"] = json.loads(f["reglages"]) if f.get("reglages") else None
         return fs
 
-    def _films_examen(uid: str) -> list[tuple[Path, dict | None]]:
-        return [(dossier_films / f["fichier"], f["reglages"]) for f in _films_dossier(uid)
-                if not f.get("livret_exclu")]
-
-    # --- Images ciblees envoyees par Myrian -------------------------------------
+    # --- Composition libre du livret : films du scanner + images Myrian ---------------
     from . import ajouts as ajouts_mod
+    from . import composition as compo_mod
 
-    def _mise_ajouts(uid: str) -> dict:
-        """Mise en page choisie : {placement, pages:[{disposition, cases:[id|None]}]}.
-        Sans choix enregistre : les images dans l'ordre, par 4 au plus."""
-        m = json.loads(base.lire_etat(f"ajouts_mise:{uid}", "{}") or "{}")
-        ids = [] if uid.startswith("ris:") else [a["id"] for a in base.ajouts(uid)]
-        pages = m.get("pages")
-        if pages is None:
-            pages = ajouts_mod.disposition_auto(ids)
-        else:
-            try:
-                pages = ajouts_mod.valider_pages(pages, set(ids))
-            except ValueError:
-                pages = ajouts_mod.disposition_auto(ids)
-        return {"placement": "apres" if m.get("placement") == "apres" else "avant", "pages": pages}
-
-    def _ajouts_gardes(uid: str) -> list[dict]:
-        """Images Myrian placees dans au moins une case (les autres ne sont pas imprimees)."""
+    def _ajouts_dossier(uid: str, corbeille: bool = False) -> list[dict]:
         if uid.startswith("ris:"):
             return []
-        places = {c for pg in _mise_ajouts(uid)["pages"] for c in pg["cases"] if c is not None}
-        return [a for a in base.ajouts(uid) if a["id"] in places]
-
-    def _nb_pages_ajouts(uid: str) -> int:
-        return sum(1 for pg in _mise_ajouts(uid)["pages"] if any(c is not None for c in pg["cases"]))
-
-    def _pages_livret(uid: str) -> list:
-        """Pages d'images du livret : films du scanner + pages composees d'images Myrian, un seul examen."""
-        films = _films_examen(uid)
-        gardes = _ajouts_gardes(uid)
-        if not gardes:
-            return films
-        images = {}
-        for a in gardes:
-            # Regle : une planche ne contient que des images de cet examen (verifie avant chaque rendu).
-            t = orthanc.get(f"/instances/{a['instance_id']}/simplified-tags")
-            if (t.get("StudyInstanceUID") or "") != uid:
-                raise HTTPException(409, "Image ajoutée d'un autre examen détectée : livret refusé.")
-            images[a["id"]] = livret_mod.appliquer_reglages(
-                ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre")), _reglages_ajout(a))
-        m = _mise_ajouts(uid)
-        pages = ajouts_mod.composer_pages(images, m["pages"])
-        return pages + films if m["placement"] == "avant" else films + pages
+        return [a for a in base.ajouts(uid) if bool(a.get("corbeille")) == corbeille]
 
     def _reglages_ajout(a: dict) -> dict | None:
         try:
             return json.loads(a["reglages"]) if a.get("reglages") else None
         except ValueError:
             return None
+
+    def _composition_ancienne(uid: str, films: list[dict], ajs: list[dict]) -> list[dict]:
+        """Avant la composition libre : ordre et choix des films, pages Myrian avant/apres."""
+        pf = [compo_mod.page_simple("f:" + f["id"]) for f in films if not f.get("livret_exclu")]
+        m = json.loads(base.lire_etat(f"ajouts_mise:{uid}", "{}") or "{}")
+        ids = {a["id"] for a in ajs}
+        try:
+            mise = ajouts_mod.valider_pages(m["pages"], ids) if m.get("pages") is not None else None
+        except (ValueError, KeyError):
+            mise = None
+        if mise is None:
+            mise = ajouts_mod.disposition_auto([a["id"] for a in ajs])
+        pa = [compo_mod.page_preset(p["disposition"], [f"a:{c}" if c is not None else None for c in p["cases"]])
+              for p in mise]
+        return pa + pf if m.get("placement", "avant") == "avant" else pf + pa
+
+    def _composition(uid: str) -> list[dict]:
+        """Pages d'images du livret. Ce qui est arrive depuis le dernier enregistrement est ajoute a la fin."""
+        films, ajs = _films_dossier(uid), _ajouts_dossier(uid)
+        refs_f = ["f:" + f["id"] for f in films]
+        refs_a = [f"a:{a['id']}" for a in ajs]
+        connus = set(refs_f + refs_a)
+        sauve = json.loads(base.lire_etat(f"composition:{uid}", "") or "null")
+        if not sauve:
+            return _composition_ancienne(uid, films, ajs)
+        pages = compo_mod.valider(sauve.get("pages") or [], connus, tolerer_inconnus=True)
+        vus = set(sauve.get("connus") or [])
+        return compo_mod.completer(pages, [r for r in refs_f if r not in vus], [r for r in refs_a if r not in vus])
+
+    def _films_examen(uid: str) -> list[tuple[Path, dict | None]]:
+        """Films places dans le livret (ordre de lecture, sans doublon)."""
+        par_id = {f["id"]: f for f in _films_dossier(uid)}
+        vus, out = set(), []
+        for r in compo_mod.refs(_composition(uid)):
+            if r.startswith("f:") and r not in vus and r[2:] in par_id:
+                vus.add(r)
+                f = par_id[r[2:]]
+                out.append((dossier_films / f["fichier"], f["reglages"]))
+        return out
+
+    def _ajouts_gardes(uid: str) -> list[dict]:
+        places = {r for r in compo_mod.refs(_composition(uid)) if r.startswith("a:")}
+        return [a for a in _ajouts_dossier(uid) if f"a:{a['id']}" in places]
+
+    def _pages_livret(uid: str) -> list:
+        """Pages d'images du livret, un seul examen (verifie cote serveur avant chaque rendu)."""
+        films = {f["id"]: f for f in _films_dossier(uid)}
+        ajs = {a["id"]: a for a in _ajouts_dossier(uid)}
+        cache: dict = {}
+
+        def image(ref: str):
+            if ref in cache:
+                return cache[ref]
+            if ref.startswith("f:"):
+                f = films[ref[2:]]
+                with Image.open(dossier_films / f["fichier"]) as im:
+                    out = livret_mod.appliquer_reglages(im.convert("L") if im.mode not in ("L", "RGB") else im.copy(),
+                                                        f["reglages"])
+            else:
+                a = ajs[int(ref[2:])]
+                t = orthanc.get(f"/instances/{a['instance_id']}/simplified-tags")
+                if (t.get("StudyInstanceUID") or "") != uid:
+                    raise HTTPException(409, "Image ajoutée d'un autre examen détectée : livret refusé.")
+                out = livret_mod.appliquer_reglages(ajouts_mod.rendre(orthanc, a["instance_id"], a.get("fenetre")),
+                                                    _reglages_ajout(a))
+            cache[ref] = out
+            return out
+
+        pages = []
+        for pg in compo_mod.pages_remplies(_composition(uid)):
+            seule = compo_mod.seule_case(pg)
+            if seule and seule["ref"].startswith("f:") and seule["mode"] == "entier":
+                f = films[seule["ref"][2:]]  # film seul sur sa page : pleine resolution, comme avant
+                pages.append((dossier_films / f["fichier"], f["reglages"]))
+            else:
+                refs_page = {c["ref"] for l in pg["lignes"] for c in l["cases"] if c["ref"]}
+                pages.append(compo_mod.composer(pg, {r: image(r) for r in refs_page}))
+        return pages
 
     def _valider_reglages(r) -> dict | None:
         """Reglages globaux de la copie imprimee (luminosite, contraste, rotation, recadrage)."""
@@ -345,47 +383,98 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             raise HTTPException(400, "Réglages illisibles.")
         return out or None
 
-    @app.get("/api/examens/{study_uid}/ajouts")
-    def lire_ajouts(study_uid: str):
-        _dossier_ou_404(study_uid)
-        lst = [] if study_uid.startswith("ris:") else base.ajouts(study_uid)
-        return {"mise": _mise_ajouts(study_uid), "fenetres": list(ajouts_mod.FENETRES),
-                "dispositions": {k: {"libelle": v[0], "cases": v[1]} for k, v in ajouts_mod.DISPOSITIONS.items()},
-                "page": [ajouts_mod.PAGE_L, ajouts_mod.PAGE_H],
-                "images": [{"id": a["id"], "source": a["source"], "recu_le": a["recu_le"],
-                            "fenetre": a["fenetre"] or "auto", "reglages": _reglages_ajout(a)} for a in lst]}
+    def _desc_film(f: dict) -> dict:
+        return {"ref": "f:" + f["id"], "id": f["id"], "recu_le": f["recu_le"], "reglages": f["reglages"],
+                "corbeille": f.get("corbeille"), "corbeille_par": f.get("corbeille_par")}
 
-    @app.put("/api/examens/{study_uid}/ajouts")
-    def regler_ajouts(study_uid: str, corps: dict):
+    def _desc_ajout(a: dict) -> dict:
+        return {"ref": f"a:{a['id']}", "id": a["id"], "source": a["source"], "recu_le": a["recu_le"],
+                "fenetre": a["fenetre"] or "auto", "reglages": _reglages_ajout(a),
+                "corbeille": a.get("corbeille"), "corbeille_par": a.get("corbeille_par")}
+
+    @app.get("/api/examens/{study_uid}/composition")
+    def lire_composition(study_uid: str):
         _dossier_ou_404(study_uid)
-        connus = {a["id"] for a in base.ajouts(study_uid)}
-        liste = corps.get("images") or []
-        if {int(a.get("id")) for a in liste} != connus:
-            raise HTTPException(400, "La liste des images ne correspond pas au dossier : rechargez la page.")
-        if any((a.get("fenetre") or "auto") not in ajouts_mod.FENETRES for a in liste):
-            raise HTTPException(400, "Fenêtre inconnue.")
-        for a in liste:
-            a["reglages"] = _valider_reglages(a.get("reglages"))
-        mise = corps.get("mise") or {}
+        return {"pages": _composition(study_uid), "presets": compo_mod.PRESETS,
+                "page": [ajouts_mod.PAGE_L, ajouts_mod.PAGE_H], "fenetres": list(ajouts_mod.FENETRES),
+                "films": [_desc_film(f) for f in _films_dossier(study_uid)],
+                "ajouts": [_desc_ajout(a) for a in _ajouts_dossier(study_uid)],
+                "corbeille": [_desc_film(f) for f in _films_dossier(study_uid, corbeille=True)]
+                + [_desc_ajout(a) for a in _ajouts_dossier(study_uid, corbeille=True)]}
+
+    @app.put("/api/examens/{study_uid}/composition")
+    def regler_composition(study_uid: str, corps: dict):
+        _dossier_ou_404(study_uid)
+        connus = {"f:" + f["id"] for f in _films_dossier(study_uid)} | {f"a:{a['id']}" for a in _ajouts_dossier(study_uid)}
         try:
-            pages = ajouts_mod.valider_pages(mise.get("pages") or [], connus)
+            pages = compo_mod.valider(corps.get("pages"), connus)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        base.regler_ajouts(liste)
-        base.ecrire_etat(f"ajouts_mise:{study_uid}", json.dumps(
-            {"placement": "apres" if mise.get("placement") == "apres" else "avant", "pages": pages}))
-        places = {c for pg in pages for c in pg["cases"] if c is not None}
-        base.journaliser("livret_ajouts", study_uid,
-                         f"{len(places)} image(s) Myrian placee(s) sur {sum(1 for pg in pages if any(pg['cases']))} page(s)",
+        base.ecrire_etat(f"composition:{study_uid}", json.dumps({"pages": pages, "connus": sorted(connus)}))
+        remplies = compo_mod.pages_remplies(pages)
+        base.journaliser("livret_composition", study_uid,
+                         f"{len(remplies)} page(s) d'images, {len(set(compo_mod.refs(pages)))} image(s) placee(s)",
                          utilisateur=corps.get("utilisateur") or None)
-        return lire_ajouts(study_uid)
+        return lire_composition(study_uid)
 
-    @app.get("/api/ajouts/{ident}/vignette.png")
-    def vignette_ajout(ident: int, fenetre: str = "auto", r: str = "", taille: int = 360, sans_recadrage: bool = False):
-        """Vignette ou apercu (memes calculs que le livret). r = reglages en JSON ; sans r, ceux enregistres."""
+    def _oublier(study_uid: str, ref: str) -> None:
+        """Element restaure : il reprend sa place s'il en a encore une, sinon il est ajoute a la fin du livret."""
+        sauve = json.loads(base.lire_etat(f"composition:{study_uid}", "") or "null")
+        if sauve and ref in (sauve.get("connus") or []) and ref not in compo_mod.refs(sauve.get("pages") or []):
+            sauve["connus"].remove(ref)
+            base.ecrire_etat(f"composition:{study_uid}", json.dumps(sauve))
+
+    @app.post("/api/films/{ident}/corbeille")
+    def corbeille_film(ident: str, corps: dict):
+        f = base.film(ident)
+        if not f:
+            raise HTTPException(404, "Film inconnu")
+        restaurer = bool(corps.get("restaurer"))
+        base.corbeille("films", ident, corps.get("utilisateur"), restaurer)
+        uid = f.get("study_uid") or (f"ris:{f['ris_id']}" if f.get("ris_id") else None)
+        if restaurer and uid:
+            _oublier(uid, "f:" + ident)
+        base.journaliser("film_restaure" if restaurer else "film_corbeille", f.get("study_uid"),
+                         f"film={ident}", utilisateur=corps.get("utilisateur") or None)
+        return {"ok": True}
+
+    @app.post("/api/ajouts/{ident}/corbeille")
+    def corbeille_ajout(ident: int, corps: dict):
         a = base.ajout(ident)
         if not a:
             raise HTTPException(404, "Image inconnue")
+        restaurer = bool(corps.get("restaurer"))
+        base.corbeille("ajouts", ident, corps.get("utilisateur"), restaurer)
+        if restaurer:
+            _oublier(a["study_uid"], f"a:{ident}")
+        base.journaliser("image_restauree" if restaurer else "image_corbeille", a["study_uid"],
+                         f"image Myrian={ident}", utilisateur=corps.get("utilisateur") or None)
+        return {"ok": True}
+
+    @app.put("/api/films/{ident}/reglages")
+    def reglages_film(ident: str, corps: dict):
+        if not base.film(ident):
+            raise HTTPException(404, "Film inconnu")
+        base.regler_film(ident, _valider_reglages(corps.get("reglages")))
+        return {"ok": True}
+
+    @app.put("/api/ajouts/{ident}/reglages")
+    def reglages_ajout(ident: int, corps: dict):
+        if not base.ajout(ident):
+            raise HTTPException(404, "Image inconnue")
+        fenetre = corps.get("fenetre") or "auto"
+        if fenetre not in ajouts_mod.FENETRES:
+            raise HTTPException(400, "Fenêtre inconnue.")
+        base.regler_ajout(ident, None if fenetre == "auto" else fenetre, _valider_reglages(corps.get("reglages")))
+        return {"ok": True}
+
+    @app.get("/api/ajouts/{ident}/vignette.png")
+    def vignette_ajout(ident: int, fenetre: str = "", r: str = "", taille: int = 360, sans_recadrage: bool = False):
+        """Vignette ou apercu (memes calculs que le livret). Sans parametres : reglages enregistres."""
+        a = base.ajout(ident)
+        if not a:
+            raise HTTPException(404, "Image inconnue")
+        fenetre = fenetre or a.get("fenetre") or "auto"
         if fenetre not in ajouts_mod.FENETRES:
             raise HTTPException(400, "Fenêtre inconnue.")
         try:
@@ -400,7 +489,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             im = livret_mod.courbe_papier(im, float(cfg.centre.get("gamma_films", 1.0)))
         buf = io.BytesIO()
         im.save(buf, format="PNG")
-        return Response(buf.getvalue(), media_type="image/png")
+        return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
     def _alerte_identite(uid: str) -> str | None:
         """Rattachement BMVie fait sur une identite approchante : a verifier avant impression."""
@@ -428,6 +517,24 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         for e in examens:
             if (e.get("date_examen") or "") == jd and e["study_uid"] not in vus:
                 lignes.append((e["study_uid"], e, None))
+                vus.add(e["study_uid"])
+        # Examen d'un autre jour qui recoit des films ou des images aujourd'hui : il est a traiter aujourd'hui.
+        par_uid = {e["study_uid"]: e for e in examens}
+        actifs = [f.get("study_uid") or (f"ris:{f['ris_id']}" if f.get("ris_id") else None)
+                  for f in base.films(500) if (f.get("recu_le") or "")[:10] == j and not f.get("corbeille")]
+        actifs += [a["study_uid"] for a in base.ajouts_recus(j)]
+        for u in dict.fromkeys(x for x in actifs if x):
+            if u in vus:
+                continue
+            vus.add(u)
+            if u.startswith("ris:"):
+                d = next((d for d in base.demandes(500) if d["id"] == u[4:]), None)
+                if d:
+                    lignes.append((u, None, d))
+            elif u in par_uid:
+                e = par_uid[u]
+                d = next((d for d in base.demandes(500) if d["id"] == e.get("ris_id")), None) if e.get("ris_id") else None
+                lignes.append((u, e, d))
         out = []
         for uid, e, d in lignes:
             try:
@@ -461,27 +568,6 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
     def impressions(study_uid: str):
         return base.impressions(study_uid)
 
-    @app.get("/api/examens/{study_uid}/livret/films")
-    def films_livret(study_uid: str):
-        _dossier_ou_404(study_uid)
-        return [{"id": f["id"], "recu_le": f["recu_le"], "exclu": bool(f.get("livret_exclu")),
-                 "reglages": f["reglages"]} for f in _films_dossier(study_uid)]
-
-    @app.put("/api/examens/{study_uid}/livret/films")
-    def regler_films(study_uid: str, corps: dict):
-        _dossier_ou_404(study_uid)
-        connus = {f["id"] for f in _films_dossier(study_uid)}
-        liste = corps.get("films") or []
-        if {f.get("id") for f in liste} != connus:
-            raise HTTPException(400, "La liste des films ne correspond pas au dossier : rechargez la page.")
-        if all(f.get("exclu") for f in liste) and not _ajouts_gardes(study_uid):
-            raise HTTPException(400, "Gardez au moins un film dans le livret.")
-        base.regler_films_livret(liste)
-        base.journaliser("livret_films", study_uid,
-                         f"{sum(not f.get('exclu') for f in liste)} film(s) gardes sur {len(liste)}",
-                         utilisateur=corps.get("utilisateur") or None)
-        return films_livret(study_uid)
-
     @app.get("/api/examens/{study_uid}/livret.pdf")
     def livret_pdf(study_uid: str, mode: str = Query("lecture", pattern="^(lecture|impression)$"),
                    utilisateur: str = ""):
@@ -506,14 +592,17 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
     def plan_livret(study_uid: str):
         """Ce que contiendra le livret, avant de l'imprimer."""
         _dossier_ou_404(study_uid)
-        films = _films_examen(study_uid)
-        gardes = _ajouts_gardes(study_uid)
-        if not films and not gardes:
+        compo = _composition(study_uid)
+        remplies = compo_mod.pages_remplies(compo)
+        if not remplies:
             raise HTTPException(400, "Aucun film ni image ajoutée : le livret n'aurait pas d'images.")
-        n_ajouts = _nb_pages_ajouts(study_uid) if gardes else 0
-        plan = livret_mod.pages_livret(films + [None] * n_ajouts)
+        places = set(compo_mod.refs(compo))
+        n_films = sum(1 for r in places if r.startswith("f:"))
+        n_ajouts = sum(1 for r in places if r.startswith("a:"))
+        plan = livret_mod.pages_livret([None] * len(remplies))
         cr = base.compte_rendu(study_uid) or {}
-        return {"pages": len(plan), "films": len(films), "ajouts": len(gardes), "pages_ajouts": n_ajouts,
+        return {"pages": len(plan), "pages_images": len(remplies), "films": n_films, "ajouts": n_ajouts,
+                "films_total": len(_films_dossier(study_uid)), "ajouts_total": len(_ajouts_dossier(study_uid)),
                 "blanches": sum(1 for x in plan if x[0] == "blanche"), "feuilles": len(plan) // 4,
                 "compte_rendu": bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip()),
                 "signature": bool((cr.get("medecin") or "").strip()), "valide": cr.get("statut") == "valide",
