@@ -11,6 +11,8 @@ import logging
 import threading
 from datetime import date, datetime, timedelta
 
+import httpx
+
 from . import ajouts as ajouts_mod
 from . import analyse, geometrie
 from .config import Config
@@ -266,18 +268,46 @@ class Suivi:
         while True:
             ch = self.orthanc.changements(seq)
             for c in ch["Changes"]:
-                if c["ResourceType"] == "Study":
-                    if c["ChangeType"] == "NewStudy":
-                        self.nouvel_examen(c["ID"])
-                    elif c["ChangeType"] == "StableStudy":
-                        self.examen_stable(c["ID"])
+                self._traiter_changement(c)
                 traites += 1
+                if "Seq" in c:  # avance changement par changement : rien n'est refait apres une erreur
+                    self.base.ecrire_etat("derniere_seq", c["Seq"])
             seq = ch["Last"]
             self.base.ecrire_etat("derniere_seq", seq)
             if ch["Done"]:
                 break
         self._rafraichir_en_cours()
         return traites
+
+    ESSAIS_MAX = 3
+
+    def _traiter_changement(self, c: dict) -> None:
+        """Un examen qui fait echouer l'analyse (image abimee, examen supprime...) ne doit pas
+        bloquer la reception de tous les suivants : apres ESSAIS_MAX echecs, il est passe et note
+        au journal. Orthanc injoignable : on reessaie plus tard, sans compter d'echec."""
+        if c.get("ResourceType") != "Study" or c.get("ChangeType") not in ("NewStudy", "StableStudy"):
+            return
+        cle = f"echecs_changement:{c.get('Seq')}"
+        try:
+            if c["ChangeType"] == "NewStudy":
+                self.nouvel_examen(c["ID"])
+            else:
+                self.examen_stable(c["ID"])
+        except httpx.TransportError:
+            raise
+        except Exception as exc:
+            n = int(self.base.lire_etat(cle, 0) or 0) + 1
+            if n < self.ESSAIS_MAX:
+                self.base.ecrire_etat(cle, n)
+                raise
+            self.base.supprimer_etat(cle)
+            log.error("Examen Orthanc %s : %s abandonne apres %d essais (%s)",
+                      c["ID"], c["ChangeType"], n, type(exc).__name__)
+            self.base.journaliser("analyse_abandonnee", None,
+                                  f"orthanc={c['ID']} {c['ChangeType']} : {type(exc).__name__}")
+            return
+        if self.base.lire_etat(cle) is not None:
+            self.base.supprimer_etat(cle)
 
     def boucle(self, periode_s: float = 2.0, periode_disque_s: float = 30.0) -> None:
         import time

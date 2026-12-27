@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import re
 from datetime import date, datetime
+import logging
 from pathlib import Path
 
 from PIL import Image
@@ -160,14 +161,27 @@ def _pleine_page(image: Path) -> tuple[float, float, float, float]:
     return (L - lp * e) / 2, (H - hp * e) / 2, lp * e, hp * e
 
 
+def _fond(c, nom: str) -> tuple[float, float, float, float]:
+    """Photo de fond pleine page. Photo absente (droits non cedes, non copiee) : page blanche
+    avec un bandeau bleu, le livret reste imprimable au lieu d'echouer."""
+    image = MODELE / nom
+    if not image.is_file():
+        logging.getLogger("filming").warning("Livret : %s absent, fond simple utilise", image)
+        c.setFillColor(BLEU)
+        c.rect(0, H - 90, L, 90, stroke=0, fill=1)
+        return 0.0, 0.0, L, H
+    bx, by, bw, bh = _pleine_page(image)
+    c.drawImage(ImageReader(str(image)), bx, by, bw, bh)
+    return bx, by, bw, bh
+
+
 def page_couverture(c, ctx, P):
     """Couverture calquee sur le livret BMVie (memes positions, polices et cadre)."""
     c.setFillColor(white)
     c.rect(0, 0, L, H, stroke=0, fill=1)
     # Fond pleine page, centre, sans deformation (BMVie l'ecrase legerement et laisse
     # des bandes blanches) ; les elements poses dessus suivent la meme correction.
-    bx, by, bw, bh = _pleine_page(MODELE / "couverture.jpg")
-    c.drawImage(ImageReader(str(MODELE / "couverture.jpg")), bx, by, bw, bh)
+    bx, by, bw, bh = _fond(c, "couverture.jpg")
     X = lambda x: bx + (x - 0.85) / 594.42 * bw
     Y = lambda y: by + (y - 10.23) / 820.42 * bh
     # QR code
@@ -399,8 +413,7 @@ def mire_contraste(image: Path, gammas=GAMMAS_MIRE) -> bytes:
 def page_dos(c, ctx, P):
     c.setFillColor(white)
     c.rect(0, 0, L, H, stroke=0, fill=1)
-    bx, by, bw, bh = _pleine_page(MODELE / "dos.jpg")
-    c.drawImage(ImageReader(str(MODELE / "dos.jpg")), bx, by, bw, bh)
+    _fond(c, "dos.jpg")
 
 
 # --- Livret ------------------------------------------------------------------------

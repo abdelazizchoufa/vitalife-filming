@@ -186,6 +186,10 @@ class Base:
         with self.verrou:
             self.cx.execute("INSERT OR REPLACE INTO etat VALUES (?,?)", (cle, str(valeur)))
 
+    def supprimer_etat(self, cle: str) -> None:
+        with self.verrou:
+            self.cx.execute("DELETE FROM etat WHERE cle=?", (cle,))
+
     # -- journal ------------------------------------------------------------
     def journaliser(self, action: str, study_uid: str | None = None, detail: str = "",
                     utilisateur: str | None = None) -> None:
