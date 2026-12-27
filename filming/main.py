@@ -540,6 +540,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 vus.add(e["study_uid"])
         # Examen d'un autre jour qui recoit des films ou des images aujourd'hui : il est a traiter aujourd'hui.
         par_uid = {e["study_uid"]: e for e in examens}
+        demandes_par_id = {d["id"]: d for d in base.demandes(500)}  # lues une fois, pas a chaque ligne
         actifs = [f.get("study_uid") or (f"ris:{f['ris_id']}" if f.get("ris_id") else None)
                   for f in base.films(500) if (f.get("recu_le") or "")[:10] == j and not f.get("corbeille")]
         actifs += [a["study_uid"] for a in base.ajouts_recus(j)]
@@ -548,12 +549,12 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 continue
             vus.add(u)
             if u.startswith("ris:"):
-                d = next((d for d in base.demandes(500) if d["id"] == u[4:]), None)
+                d = demandes_par_id.get(u[4:])
                 if d:
                     lignes.append((u, None, d))
             elif u in par_uid:
                 e = par_uid[u]
-                d = next((d for d in base.demandes(500) if d["id"] == e.get("ris_id")), None) if e.get("ris_id") else None
+                d = demandes_par_id.get(e.get("ris_id")) if e.get("ris_id") else None
                 lignes.append((u, e, d))
         out = []
         for uid, e, d in lignes:
@@ -610,6 +611,20 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     verrou_impression = threading.Lock()
 
+    def _imprimer(pdf: bytes, nom_travail: str) -> int:
+        """Une seule impression a la fois ; une erreur d'imprimante devient un message clair."""
+        from . import imprimante
+        if not verrou_impression.acquire(blocking=False):
+            raise HTTPException(409, "Une impression est déjà en cours, patientez.")
+        try:
+            return imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail=nom_travail)
+        except imprimante.ErreurImpression as exc:
+            raise HTTPException(400, str(exc))
+        except Exception as exc:
+            raise HTTPException(502, f"L'imprimante n'a pas accepté le travail ({type(exc).__name__}).")
+        finally:
+            verrou_impression.release()
+
     @app.get("/api/examens/{study_uid}/livret/plan")
     def plan_livret(study_uid: str):
         """Ce que contiendra le livret, avant de l'imprimer."""
@@ -642,16 +657,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                                      float(cfg.centre.get("marge_impression_mm", 0)))
         except livret_mod.ErreurLivret as exc:
             raise HTTPException(400, str(exc))
-        if not verrou_impression.acquire(blocking=False):
-            raise HTTPException(409, "Une impression est déjà en cours, patientez.")
-        try:
-            faces = imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail="Livret CT")
-        except imprimante.ErreurImpression as exc:
-            raise HTTPException(400, str(exc))
-        except Exception as exc:
-            raise HTTPException(502, f"L'imprimante n'a pas accepté le travail ({type(exc).__name__}).")
-        finally:
-            verrou_impression.release()
+        faces = _imprimer(pdf, "Livret CT")
         base.journaliser("impression_livret", study_uid, f"{cfg.imprimante} : {faces} faces A3",
                          utilisateur=demande.utilisateur or None)
         return {"ok": True, "faces": faces, "feuilles": (faces + 1) // 2}
@@ -665,8 +671,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         if not films:
             raise HTTPException(400, "Aucun film pour cet examen.")
         pdf = livret_mod.mire_contraste(films[len(films) // 2][0])
-        with verrou_impression:
-            imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail="Mire contraste")
+        _imprimer(pdf, "Mire contraste")
         base.journaliser("impression_mire", study_uid, "mire de contraste A3")
         return {"ok": True, "gammas": list(livret_mod.GAMMAS_MIRE)}
 
@@ -735,13 +740,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     @app.get("/api/films/{ident}.png")
     def film_png(ident: str):
-        f = base.film(ident)
-        if not f:
-            raise HTTPException(404, "Film inconnu")
-        chemin = (dossier_films / f["fichier"]).resolve()
-        if chemin.parent != dossier_films.resolve() or not chemin.exists():
-            raise HTTPException(404, "Fichier absent")
-        return FileResponse(chemin, media_type="image/png")
+        return FileResponse(_chemin_film(ident), media_type="image/png")
 
     def _chemin_film(ident: str) -> Path:
         f = base.film(ident)
@@ -770,7 +769,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         """Apercu exact des reglages (memes calculs que le livret), pour l'editeur."""
         chemin = _chemin_film(ident)
         try:
-            reglages = json.loads(r) if r else None
+            reglages = _valider_reglages(json.loads(r)) if r else None
         except ValueError:
             raise HTTPException(400, "Réglages illisibles")
         if reglages and sans_recadrage:

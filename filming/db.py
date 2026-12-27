@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -144,12 +145,37 @@ def empreinte_cr(cr: dict) -> str:
 class Base:
     def __init__(self, chemin: Path):
         chemin.parent.mkdir(parents=True, exist_ok=True)
-        self.cx = sqlite3.connect(chemin, check_same_thread=False, isolation_level=None)
-        self.cx.row_factory = sqlite3.Row
+        self.chemin = chemin
+        # Une connexion par fil d'execution (suivi, requetes web, impression) : une lecture
+        # ne voit jamais une ecriture a moitie faite par un autre fil, et aucun curseur n'est partage.
+        self._local = threading.local()
+        self.verrou = threading.RLock()  # les ecritures restent faites une par une
         self.cx.execute("PRAGMA journal_mode=WAL")
         self.cx.executescript(SCHEMA)
         self._migrer()
-        self.verrou = threading.Lock()
+
+    @property
+    def cx(self) -> sqlite3.Connection:
+        cx = getattr(self._local, "cx", None)
+        if cx is None:
+            # timeout : attend (au lieu d'echouer) si un autre programme ecrit dans la base
+            cx = sqlite3.connect(self.chemin, check_same_thread=False, isolation_level=None, timeout=15)
+            cx.row_factory = sqlite3.Row
+            self._local.cx = cx
+        return cx
+
+    @contextmanager
+    def transaction(self):
+        """Tout ou rien : en cas d'erreur, rien n'est ecrit et la connexion reste utilisable."""
+        with self.verrou:
+            cx = self.cx
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                yield cx
+            except BaseException:
+                cx.execute("ROLLBACK")
+                raise
+            cx.execute("COMMIT")
 
     # -- etat ---------------------------------------------------------------
     def lire_etat(self, cle: str, defaut=None):
@@ -182,26 +208,24 @@ class Base:
                 [e[c] for c in cols])
 
     def remplacer_series(self, study_uid: str, series: list[dict]) -> None:
-        with self.verrou:
-            self.cx.execute("DELETE FROM series WHERE study_uid=?", (study_uid,))
+        with self.transaction() as cx:
+            cx.execute("DELETE FROM series WHERE study_uid=?", (study_uid,))
             for s in series:
                 s = {**s, "motifs": json.dumps(s.get("motifs", []), ensure_ascii=False)}
                 cols = list(s)
-                self.cx.execute(
+                cx.execute(
                     f"INSERT INTO series({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                     [s[c] for c in cols])
 
     # -- images -------------------------------------------------------------
     def remplacer_images(self, study_uid: str, images: list[dict]) -> None:
-        with self.verrou:
-            self.cx.execute("BEGIN")
-            self.cx.execute("DELETE FROM images WHERE study_uid=?", (study_uid,))
+        with self.transaction() as cx:
+            cx.execute("DELETE FROM images WHERE study_uid=?", (study_uid,))
             if images:
                 cols = list(images[0])
-                self.cx.executemany(
+                cx.executemany(
                     f"INSERT INTO images({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                     [[i[c] for c in cols] for i in images])
-            self.cx.execute("COMMIT")
 
     def images_serie(self, series_uid: str) -> list[dict]:
         return [dict(r) for r in self.cx.execute(
@@ -427,7 +451,7 @@ class Base:
 
     def regler_films_livret(self, films: list[dict]) -> None:
         """films : [{id, exclu, reglages}] dans l'ordre voulu pour le livret."""
-        with self.verrou:
+        with self.transaction():
             for rang, f in enumerate(films):
                 self.cx.execute("UPDATE films SET livret_rang=?, livret_exclu=?, reglages=? WHERE id=?",
                                 (rang, 1 if f.get("exclu") else 0,
@@ -479,7 +503,7 @@ class Base:
 
     def regler_ajouts(self, images: list[dict]) -> None:
         """images : [{id, exclu, fenetre, reglages}] dans l'ordre voulu."""
-        with self.verrou:
+        with self.transaction():
             for rang, im in enumerate(images):
                 rg = im.get("reglages")
                 self.cx.execute("UPDATE ajouts SET rang=?, exclu=?, fenetre=?, reglages=? WHERE id=?",
@@ -493,7 +517,7 @@ class Base:
     def rattacher_film(self, ident: str, study_uid: str | None, utilisateur: str,
                        classement: str | None = None) -> None:
         classement = classement or ("manuel" if study_uid else "detache")
-        with self.verrou:
+        with self.transaction():
             self.cx.execute("UPDATE films SET study_uid=?, rattache_par=?, classement=? WHERE id=?",
                             (study_uid, utilisateur if study_uid else None, classement, ident))
             if not study_uid:  # detache = vraiment libre, pas range dans l'ancien dossier BMVie
@@ -509,7 +533,7 @@ class Base:
         """L'examen d'une demande est arrive : le compte rendu et la composition deja prepares
         dans le dossier BMVie le suivent (jamais par-dessus ceux de l'examen)."""
         de = f"ris:{ris_id}"
-        with self.verrou:
+        with self.transaction():
             if not self.cx.execute("SELECT 1 FROM comptes_rendus WHERE study_uid=?", (study_uid,)).fetchone():
                 self.cx.execute("UPDATE comptes_rendus SET study_uid=? WHERE study_uid=?", (study_uid, de))
             self.cx.execute("INSERT OR IGNORE INTO etat SELECT ?, valeur FROM etat WHERE cle=?",
