@@ -18,6 +18,10 @@ from .db import Base
 from .disque import controler_disque
 from .orthanc import Orthanc
 
+JOURS_DEMANDES = 45            # demandes BMVie gardees sous la main pour relier et chercher
+DETACHE = "détaché à la main"  # examen que l'automatique ne doit plus relier
+
+
 def maintenant_iso() -> str:
     from datetime import datetime, timedelta
     return datetime.now().isoformat(timespec="seconds")
@@ -286,13 +290,17 @@ class Suivi:
                     if self.base.sauvegarder(self.cfg.base_sqlite.parent / "sauvegardes"):
                         self.base.journaliser("sauvegarde_base", None, "copie du jour")
                     dernier_disque = time.monotonic()
-                self.tick()
+                try:
+                    self.tick()
+                    self.derniere_erreur = None
+                except Exception as exc:  # Orthanc arrete : on continue a classer ce qui est deja la
+                    self.derniere_erreur = f"{type(exc).__name__}"
+                    log.warning("Reception : %s", type(exc).__name__)
                 if time.monotonic() - dernier_ris >= self.cfg.bmvie_periode_s:
                     dernier_ris = time.monotonic()
                     self._lire_ris()
                 self._lier_ris()
                 self._classer()
-                self.derniere_erreur = None
             except Exception as exc:  # Orthanc arrete, etc. : on reessaie
                 self.derniere_erreur = f"{type(exc).__name__}"
                 log.warning("Suivi : %s", type(exc).__name__)
@@ -318,18 +326,19 @@ class Suivi:
     def _lier_ris(self) -> None:
         from .lecture import similarite
         from .ris import demande_pour_examen, demande_pour_film
-        demandes = self.base.demandes()
+        demandes = self.base.demandes(JOURS_DEMANDES)
         if not demandes:
             return
         for e in self.base.examens(500):
-            if e.get("ris_id") and e.get("type_examen"):
+            if (e.get("ris_id") and e.get("type_examen")) or e.get("ris_motif") == DETACHE:
                 continue
             d, motif = demande_pour_examen(e, demandes)
             if d:
+                self.base.transferer_dossier(d["id"], e["study_uid"])
                 self.base.lier_examen_demande(e["study_uid"], d, motif)
                 self.base.journaliser("examen_lie_ris", e["study_uid"], f"demande={d['id']}")
         for f in self.base.films_a_traiter():
-            if f.get("ris_id"):
+            if f.get("ris_id") or f.get("classement") == "detache":
                 continue
             d = demande_pour_film(f, demandes, similarite)
             if d:

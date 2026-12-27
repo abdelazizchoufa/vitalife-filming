@@ -121,3 +121,19 @@ tr.tb-a_faire td:nth-child(7) { color: #e65100; font-weight: 600; }
 tr.tb-fait td:nth-child(7) { color: #1b5e20; }
 .tb-actions { white-space: nowrap; }
 .tb-actions .bouton, .tb-actions button { font-size: .85rem; padding: .25rem .6rem; }
+
+/* Rattacher a la main */
+.rattacher { width: min(860px, 94vw); max-height: 88vh; border: 1px solid var(--ligne); border-radius: 10px; padding: 1rem 1.25rem; }
+.rattacher::backdrop { background: rgb(20 30 40 / .45); }
+.ra-tete { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.ra-tete h2 { margin: 0; font-size: 1.1rem; }
+.ra-outils { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .6rem 0; }
+.ra-outils input[type=search] { flex: 1; min-width: 14rem; }
+.ra-liste { max-height: 52vh; overflow: auto; border-top: 1px solid var(--ligne); }
+.ra-ligne { display: flex; align-items: center; gap: .8rem; padding: .55rem .4rem; border-bottom: 1px solid var(--ligne); }
+.ra-ligne > div:first-child { flex: 1; min-width: 0; }
+.ra-proche { background: var(--vert-fond); }
+.ra-attention { background: var(--orange); color: #fff; border-color: var(--orange); }
+.ra-message { padding: .45rem .7rem; border-radius: 6px; background: var(--vert-fond); color: var(--vert); }
+.ra-message.erreur { background: var(--rouge-fond); color: var(--rouge); }
+.ra-pied { padding-top: .6rem; }

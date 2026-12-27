@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from .analyse import normaliser_nom
+from .analyse import similarite
 
 log = logging.getLogger("filming.ris")
 
@@ -134,11 +134,17 @@ class Ris:
 
 
 def synchroniser(base, ris: Ris, jours: int = 1) -> int:
-    """Copie locale des demandes scanner d'hier et d'aujourd'hui."""
+    """Copie locale des demandes scanner d'hier et d'aujourd'hui, et des jours ou ce PC etait
+    eteint (15 au plus) : sinon les patients de ces jours-la ne sont jamais relies."""
     aujourdhui = date.today()
+    try:
+        jours = max(jours, min(15, (aujourdhui - date.fromisoformat(base.lire_etat("ris_jour"))).days + 1))
+    except (TypeError, ValueError):
+        jours = 15
     l = ris.demandes(aujourdhui - timedelta(days=jours), aujourdhui)
     for d in l:
         base.enregistrer_demande(d)
+    base.ecrire_etat("ris_jour", aujourdhui.isoformat())
     return len(l)
 
 
@@ -152,23 +158,51 @@ def _meme_jour(a: str | None, b: str | None, tolerance_h: int = 36) -> bool:
         return False
 
 
+def _proche(d: dict, examen: dict) -> bool:
+    """Demande du meme jour que la reception OU que l'examen lui-meme (images envoyees plus tard)."""
+    if _meme_jour(d["date"], examen.get("premiere_image")):
+        return True
+    j = str(examen.get("date_examen") or "")
+    return len(j) == 8 and _meme_jour(d["date"], f"{j[:4]}-{j[4:6]}-{j[6:]}T12:00:00")
+
+
+def _numeros(d: dict) -> set[str]:
+    return {str(x).strip().lstrip("0") for x in (d["id"], *(a.get("id") for a in d.get("actes") or []
+                                                            if isinstance(a, dict))) if x}
+
+
 def demande_pour_examen(examen: dict, demandes: list[dict]) -> tuple[dict | None, str]:
-    """1) meme ID patient BMVie ; 2) sinon meme nom + date de naissance. Toujours le meme jour."""
-    proches = [d for d in demandes if _meme_jour(d["date"], examen.get("premiere_image"))]
+    """Du plus sur au moins sur : 1) numero de demande transmis par la worklist ; 2) ID patient BMVie ;
+    3) nom + date de naissance ; 4) nom seul s'il est unique (a verifier). Toujours le meme jour."""
+    nom, naiss = examen.get("patient_nom"), examen.get("naissance") or ""
+    proches = [d for d in demandes if _proche(d, examen)]
+
+    def coherent(d) -> bool:  # un numero ne suffit jamais si le nom est celui de quelqu'un d'autre
+        return not nom or not d["nom"] or similarite(d["nom"], nom) >= 0.6
+
+    niv = str(examen.get("niv") or "").strip().lstrip("0")
+    if niv:
+        l = [d for d in demandes if niv in _numeros(d) and coherent(d)]
+        l = l or [d for d in proches if niv == str(d.get("numero") or "").lstrip("0") and coherent(d)]
+        if len(l) == 1:
+            return l[0], "numéro de demande de la worklist"
     pid = str(examen.get("patient_id") or "").strip()
-    par_id = [d for d in proches if pid and d["patient_bmvie"] == pid]
-    if len(par_id) >= 1:
+    # ID court (« 1 », « 12 ») : souvent tape au hasard sur le scanner, il faut aussi le nom.
+    par_id = [d for d in proches if pid and d["patient_bmvie"] == pid and (len(pid) >= 4 or
+              (nom and similarite(d["nom"], nom) >= 0.9))]
+    if par_id:
         return par_id[-1], "même numéro patient BMVie"
-    nom = normaliser_nom(examen.get("patient_nom"))
-    par_nom = [d for d in proches if nom and normaliser_nom(d["nom"]) == nom
-               and d["naissance"] and d["naissance"] == (examen.get("naissance") or "")]
+    meme_nom = [d for d in proches if similarite(d["nom"], nom) >= 0.9]
+    par_nom = [d for d in meme_nom if d["naissance"] and d["naissance"] == naiss]
     if len(par_nom) == 1:
         return par_nom[0], "même nom et date de naissance"
-    # Console du scanner saisie au format mois/jour : meme nom, date avec jour et mois inverses.
-    # Seulement s'il n'existe AUCUN autre candidat du meme nom ce jour-la.
-    meme_nom = [d for d in proches if nom and normaliser_nom(d["nom"]) == nom]
-    if len(meme_nom) == 1 and date_inversee(meme_nom[0]["naissance"], examen.get("naissance")):
-        return meme_nom[0], "même nom ; date de naissance jour/mois inversés sur le scanner (à vérifier)"
+    if len(meme_nom) == 1 and similarite(meme_nom[0]["nom"], nom) == 1:
+        # Console du scanner saisie au format mois/jour : meme nom, date avec jour et mois inverses.
+        # Seulement s'il n'existe AUCUN autre candidat du meme nom ce jour-la.
+        if date_inversee(meme_nom[0]["naissance"], naiss):
+            return meme_nom[0], "même nom ; date de naissance jour/mois inversés sur le scanner (à vérifier)"
+        if not naiss or not meme_nom[0]["naissance"]:
+            return meme_nom[0], "même nom, date de naissance absente (à vérifier)"
     return None, ""
 
 

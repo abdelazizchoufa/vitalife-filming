@@ -22,18 +22,18 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
-from difflib import SequenceMatcher
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from .analyse import normaliser_nom
+from .analyse import similarite
 
 log = logging.getLogger("filming.lecture")
 
 SCRIPT_OCR = Path(__file__).resolve().parent.parent / "outils" / "ocr.ps1"
 ZONE = (0.0, 0.0, 1.0, 0.045)      # bandeau du haut : en-tete de chaque case de la 1re ligne
-FENETRE_H = 12                      # ecart max film / examen pour un rattachement
+FENETRE_H = 12                      # ecart max film / examen pour un rattachement automatique par le nom
+FENETRE_PROPOSITION_J = 15          # au-dela de 12 h : proposition a confirmer, jamais automatique
 SEUIL_SUR = 0.90                    # similarite des noms pour l'automatique
 SEUIL_PROBABLE = 0.75
 MOTS_IGNORES = {"CDM VITALIFE", "VITALIFE", "CDM"}
@@ -106,13 +106,6 @@ def lire_film(png: Path, dossier_tmp: Path) -> Lecture:
         chemin.unlink(missing_ok=True)
 
 
-def similarite(a: str | None, b: str | None) -> float:
-    a, b = normaliser_nom(a), normaliser_nom(b)
-    if not a or not b:
-        return 0.0
-    return SequenceMatcher(None, a, b).ratio()
-
-
 def _instant(iso: str | None) -> datetime | None:
     try:
         return datetime.fromisoformat(iso) if iso else None
@@ -123,16 +116,22 @@ def _instant(iso: str | None) -> datetime | None:
 def correspondance(film: dict, examens: list[dict]) -> tuple[str | None, str | None, str]:
     """-> (study_uid, niveau 'sur'|'probable'|None, motif)."""
     t = _instant(film["recu_le"])
-    proches = []
+    # Film et examen de la meme demande BMVie : c'est le meme patient, meme si le film
+    # est envoye le lendemain. Deux examens pour une demande : celui qui a les images du scanner.
+    if film.get("ris_id"):
+        memes = [e for e in examens if e.get("ris_id") == film["ris_id"]]
+        if memes:
+            e = max(memes, key=lambda e: (e.get("nb_images") or 0, e.get("premiere_image") or ""))
+            return e["study_uid"], "sur", "même demande BMVie que l'examen"
+    if film.get("classement") == "manuel":
+        return None, None, "rangé à la main, en attente de l'examen"
+    proches, anciens = [], []
     for e in examens:
         d = _instant(e.get("premiere_image"))
         if t and d and abs((t - d).total_seconds()) <= FENETRE_H * 3600:
             proches.append(e)
-    # Film et examen rattaches a la meme demande BMVie : c'est le meme patient.
-    if film.get("ris_id"):
-        memes = [e for e in proches if e.get("ris_id") == film["ris_id"]]
-        if len(memes) == 1:
-            return memes[0]["study_uid"], "sur", "même demande BMVie que l'examen"
+        elif t and d and abs((t - d).days) <= FENETRE_PROPOSITION_J:
+            anciens.append(e)
     nom, naiss = film.get("nom_lu"), film.get("naissance_lu")
     if not nom and not naiss:
         return None, None, "nom illisible sur le film"
@@ -151,6 +150,11 @@ def correspondance(film: dict, examens: list[dict]) -> tuple[str | None, str | N
                        key=lambda x: -x[0])
     if probables:
         return probables[0][1]["study_uid"], "probable", "nom ou date proche : à vérifier"
+    vieux = [e for e in anciens if similarite(nom, e.get("patient_nom")) >= SEUIL_SUR
+             and (not naiss or not e.get("naissance") or naiss == e["naissance"])]
+    if vieux:
+        e = max(vieux, key=lambda e: e["premiere_image"])
+        return e["study_uid"], "probable", "même nom, mais examen reçu un autre jour : à confirmer"
     return None, None, "aucun examen reçu ne correspond au nom lu"
 
 

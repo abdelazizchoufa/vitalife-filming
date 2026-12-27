@@ -117,6 +117,14 @@ VERIFICATION_FILMING.txt sur le bureau (sans nom de patient ni mot de passe).
   ou un disque presque plein.
 - Les services : Planificateur de taches > « Vitalife Filming - ... ».
 
+RELIER A LA MAIN (film ou examen range nulle part, ou au mauvais endroit)
+-------------------------------------------------------------------------
+- Page d'accueil, « Films à classer » : « Rattacher les films à un dossier ».
+- Page d'accueil, « Examens à relier » : « Relier à une demande BMVie » (scanner ou Myrian).
+- Dossier d'un patient : « Changer » (examen) ou « Changer de dossier » (film) pour corriger.
+- Patient d'un autre jour : choisir la date puis « Chercher dans BMVie ».
+- Si le nom ne ressemble pas, il faut cliquer une deuxieme fois pour confirmer.
+
 IMAGES CIBLEES DEPUIS MYRIAN
 ----------------------------
 1. Dans Myrian (fait par vous ou l'administrateur de Myrian), ajouter une destination DICOM :

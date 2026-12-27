@@ -5,6 +5,7 @@ Fonctions pures (sans reseau ni base) : testables directement.
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 import unicodedata
 from dataclasses import dataclass, field
 from statistics import median
@@ -148,6 +149,13 @@ def normaliser_nom(nom: str | None) -> str:
     s = unicodedata.normalize("NFKD", str(nom)).encode("ascii", "ignore").decode()
     s = re.sub(r"[^A-Za-z]+", " ", s).upper()
     return " ".join(sorted(s.split()))
+
+
+def similarite(a: str | None, b: str | None) -> float:
+    a, b = normaliser_nom(a), normaliser_nom(b)
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b).ratio()
 
 
 def alertes_identite(patient_id: str | None, nom: str | None, longueur_min: int,

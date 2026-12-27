@@ -72,3 +72,33 @@ def test_film_et_examen_meme_demande():
     ex = {"study_uid": "s1", "patient_nom": "TEST^FILMING", "naissance": None,
           "premiere_image": "2026-12-15T10:00:00", "ris_id": "900001"}
     assert correspondance(film, [ex])[:2] == ("s1", "sur")
+
+
+def test_examen_par_numero_de_worklist():
+    ex = {"patient_id": "", "patient_nom": "TEST^FILMING", "naissance": None, "niv": "0900001",
+          "premiere_image": "2026-12-30T09:10:00"}  # meme envoye bien plus tard
+    assert demande_pour_examen(ex, [_dem()])[1] == "numéro de demande de la worklist"
+    # le numero d'un AUTRE patient ne suffit jamais
+    assert demande_pour_examen({**ex, "patient_nom": "ZOULIKHA^BRAHIM"}, [_dem()])[0] is None
+
+
+def test_examen_sans_naissance_ou_envoye_plus_tard():
+    ex = {"patient_id": "12", "patient_nom": "FILMING^TEST", "naissance": None, "premiere_image": "2026-12-15T09:10:00"}
+    d, motif = demande_pour_examen(ex, [_dem()])
+    assert d["id"] == "900001" and "à vérifier" in motif
+    assert demande_pour_examen(ex, [_dem(), _dem(id="900003", naissance="19700101")])[0] is None  # homonymes
+    tard = {**ex, "naissance": "19900201", "date_examen": "20261215", "premiere_image": "2026-12-20T09:00:00"}
+    assert demande_pour_examen(tard, [_dem()])[0]["id"] == "900001"
+    # ID court tape au hasard : jamais suffisant
+    court = {**ex, "patient_id": "1", "patient_nom": "AUTRE PERSONNE"}
+    assert demande_pour_examen(court, [_dem(patient_bmvie="1")])[0] is None
+
+
+def test_film_du_lendemain_meme_demande():
+    from filming.lecture import correspondance
+    film = {"recu_le": "2026-12-16T15:30:00", "nom_lu": "TEST FILMING", "naissance_lu": None, "ris_id": "900001"}
+    ex = {"study_uid": "s1", "patient_nom": "TEST^FILMING", "premiere_image": "2026-12-15T10:00:00", "ris_id": "900001"}
+    assert correspondance(film, [ex])[:2] == ("s1", "sur")
+    assert correspondance({**film, "ris_id": None}, [ex])[:2] == ("s1", "probable")  # a confirmer seulement
+    # range a la main dans un dossier : l'automatique ne le met jamais ailleurs
+    assert correspondance({**film, "ris_id": "autre", "classement": "manuel"}, [ex])[0] is None

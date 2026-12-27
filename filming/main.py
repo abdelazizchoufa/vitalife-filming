@@ -23,7 +23,8 @@ from .db import Base
 from .disque import etat_disque
 from .orthanc import Orthanc
 from .rendu import Rendu
-from .suivi import Suivi
+from .analyse import similarite
+from .suivi import DETACHE, JOURS_DEMANDES, Suivi
 
 STATIQUE = Path(__file__).parent / "static"
 
@@ -44,6 +45,18 @@ class Selection(BaseModel):
 class Rattachement(BaseModel):
     study_uid: str | None = None
     utilisateur: str = "manipulateur"
+
+class RattachementGroupe(BaseModel):
+    films: list[str]
+    vers: str | None = None      # StudyInstanceUID, « ris:<demande> » ou rien (detacher)
+    utilisateur: str = "manipulateur"
+
+class LienDemande(BaseModel):
+    ris_id: str | None = None
+    utilisateur: str = "manipulateur"
+
+class JourDemandes(BaseModel):
+    jour: str
 
 class CompteRendu(BaseModel):
     titre: str = ""
@@ -128,7 +141,8 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     @app.get("/api/examens")
     def examens():
-        return base.examens()
+        nb = base.nb_ajouts()
+        return [{**e, "nb_ajouts": nb.get(e["study_uid"], 0)} for e in base.examens()]
 
     @app.get("/api/examens/{study_uid}")
     def examen(study_uid: str):
@@ -508,15 +522,18 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         j = jour or _date.today().isoformat()
         jd = j.replace("-", "")
         examens = [e for e in base.examens(500)]
-        par_ris = {e["ris_id"]: e for e in examens if e.get("ris_id")}
+        par_ris: dict = {}
+        for e in examens:
+            if e.get("ris_id"):
+                par_ris.setdefault(e["ris_id"], []).append(e)
         lignes = []
         vus = set()
         demandes = [d for d in base.demandes(30) if (d.get("date") or "")[:10] == j]
         for d in demandes:
-            e = par_ris.get(d["id"])
-            uid = e["study_uid"] if e else "ris:" + d["id"]
-            vus.add(uid)
-            lignes.append((uid, e, d))
+            for e in par_ris.get(d["id"]) or [None]:
+                uid = e["study_uid"] if e else "ris:" + d["id"]
+                vus.add(uid)
+                lignes.append((uid, e, d))
         for e in examens:
             if (e.get("date_examen") or "") == jd and e["study_uid"] not in vus:
                 lignes.append((e["study_uid"], e, None))
@@ -546,6 +563,8 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 fs = []
             cr = base.compte_rendu(uid) or {}
             imp = base.impressions(uid)
+            if not imp and e and e.get("ris_id"):  # imprime avant l'arrivee de l'examen
+                imp = base.impressions("ris:" + e["ris_id"])
             a_cr = bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip())
             if not fs and not _ajouts_gardes(uid):
                 etape, niveau = "En attente des films du scanner", "attente"
@@ -656,7 +675,59 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     @app.get("/api/demandes")
     def demandes():
-        return base.demandes()
+        return base.demandes(JOURS_DEMANDES)
+
+    @app.post("/api/demandes/chercher")
+    def chercher_demandes(j: JourDemandes):
+        """Scanners enregistres dans BMVie un jour donne (lecture seule), pour rattacher a la main."""
+        from datetime import date as _date
+        from .ris import Ris
+        try:
+            jour = _date.fromisoformat(j.jour)
+        except ValueError:
+            raise HTTPException(400, "Date invalide.")
+        if not cfg.bmvie_identifiants:
+            raise HTTPException(400, "BMVie n'est pas configuré sur ce PC.")
+        try:
+            l = Ris(cfg.bmvie_identifiants, cfg.bmvie_mots).demandes(jour, jour)
+        except Exception as exc:
+            raise HTTPException(502, f"BMVie ne répond pas ({type(exc).__name__}).")
+        for d in l:
+            base.enregistrer_demande(d)
+        return [base.demande(d.id) for d in l]
+
+    @app.post("/api/examens/{study_uid}/demande")
+    def lier_demande(study_uid: str, l: LienDemande):
+        """Relie a la main un examen recu (serie du scanner ou images Myrian) a sa demande BMVie."""
+        e = base.examen(study_uid)
+        if not e:
+            raise HTTPException(404, "Examen inconnu")
+        d = base.demande(l.ris_id) if l.ris_id else None
+        if l.ris_id and not d:
+            raise HTTPException(404, "Demande BMVie inconnue")
+        cr = "aucun"
+        if e.get("ris_id") and e["ris_id"] != l.ris_id:
+            cr = base.retirer_copie_bmvie(study_uid)
+        if not d:
+            base.lier_examen_demande(study_uid, None, DETACHE)
+            base.journaliser("examen_detache_ris", study_uid, "", utilisateur=l.utilisateur)
+            return {**base.examen(study_uid), "compte_rendu_garde": cr == "garde"}
+        base.transferer_dossier(d["id"], study_uid)
+        meme = similarite(d["nom"], e.get("patient_nom")) >= 0.75
+        base.lier_examen_demande(study_uid, d, "relié à la main" if meme
+                                 else "relié à la main, nom différent sur le scanner (à vérifier)")
+        n = 0
+        for f in base.films_a_traiter():  # films deja ranges dans le dossier de cette demande
+            if f.get("ris_id") == d["id"]:
+                base.rattacher_film(f["id"], study_uid, l.utilisateur, "auto")
+                n += 1
+        base.journaliser("examen_lie_ris", study_uid, f"demande={d['id']} a la main, {n} film(s)",
+                         utilisateur=l.utilisateur)
+        try:
+            suivi.importer_compte_rendu(base.examen(study_uid))
+        except Exception as exc:
+            logging.getLogger("filming").warning("Compte rendu BMVie non lu : %s", type(exc).__name__)
+        return {**base.examen(study_uid), "films_rattaches": n, "compte_rendu_garde": cr == "garde"}
 
     @app.get("/api/films")
     def films():
@@ -712,15 +783,33 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         out.save(buf, format="PNG")
         return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
+    def _rattacher(idents: list[str], vers: str | None, utilisateur: str) -> str | None:
+        """Rattache des films a un examen, a un dossier BMVie (« ris: ») ou les detache."""
+        if any(not base.film(i) for i in idents):
+            raise HTTPException(404, "Film inconnu")
+        if vers and vers.startswith("ris:"):
+            if not base.demande(vers[4:]):
+                raise HTTPException(404, "Demande BMVie inconnue")
+            recus = [e for e in base.examens(500) if e.get("ris_id") == vers[4:]]
+            if recus:  # l'examen de cette demande est deja la : directement dedans
+                vers = max(recus, key=lambda e: (e.get("nb_images") or 0, e.get("premiere_image") or ""))["study_uid"]
+        elif vers and not base.examen(vers):
+            raise HTTPException(404, "Examen inconnu")
+        for i in idents:
+            if vers and vers.startswith("ris:"):
+                base.ranger_film(i, vers[4:], utilisateur)
+            else:
+                base.rattacher_film(i, vers, utilisateur)
+            base.journaliser("film_rattache" if vers else "film_detache", vers, f"film={i}", utilisateur=utilisateur)
+        return vers
+
+    @app.post("/api/films/rattacher")
+    def rattacher_groupe(r: RattachementGroupe):
+        return {"vers": _rattacher(r.films, r.vers, r.utilisateur), "films": len(r.films)}
+
     @app.post("/api/films/{ident}/rattacher")
     def rattacher(ident: str, r: Rattachement):
-        if not base.film(ident):
-            raise HTTPException(404, "Film inconnu")
-        if r.study_uid and not base.examen(r.study_uid):
-            raise HTTPException(404, "Examen inconnu")
-        base.rattacher_film(ident, r.study_uid, r.utilisateur)
-        base.journaliser("film_rattache" if r.study_uid else "film_detache", r.study_uid,
-                         f"film={ident}", utilisateur=r.utilisateur)
+        _rattacher([ident], r.study_uid, r.utilisateur)
         return base.film(ident)
 
     # --- Planches ---------------------------------------------------------------

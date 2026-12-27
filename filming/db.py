@@ -496,6 +496,41 @@ class Base:
         with self.verrou:
             self.cx.execute("UPDATE films SET study_uid=?, rattache_par=?, classement=? WHERE id=?",
                             (study_uid, utilisateur if study_uid else None, classement, ident))
+            if not study_uid:  # detache = vraiment libre, pas range dans l'ancien dossier BMVie
+                self.cx.execute("UPDATE films SET ris_id=NULL WHERE id=?", (ident,))
+
+    def ranger_film(self, ident: str, ris_id: str, utilisateur: str) -> None:
+        """Range un film a la main dans le dossier d'une demande BMVie (examen pas encore recu)."""
+        with self.verrou:
+            self.cx.execute("UPDATE films SET study_uid=NULL, ris_id=?, rattache_par=?, classement='manuel' "
+                            "WHERE id=?", (ris_id, utilisateur, ident))
+
+    def transferer_dossier(self, ris_id: str, study_uid: str) -> None:
+        """L'examen d'une demande est arrive : le compte rendu et la composition deja prepares
+        dans le dossier BMVie le suivent (jamais par-dessus ceux de l'examen)."""
+        de = f"ris:{ris_id}"
+        with self.verrou:
+            if not self.cx.execute("SELECT 1 FROM comptes_rendus WHERE study_uid=?", (study_uid,)).fetchone():
+                self.cx.execute("UPDATE comptes_rendus SET study_uid=? WHERE study_uid=?", (study_uid, de))
+            self.cx.execute("INSERT OR IGNORE INTO etat SELECT ?, valeur FROM etat WHERE cle=?",
+                            (f"composition:{study_uid}", f"composition:{de}"))
+            self.cx.execute("DELETE FROM etat WHERE cle=?", (f"composition:{de}",))
+
+    def retirer_copie_bmvie(self, study_uid: str) -> str:
+        """Examen relie a une autre demande : la copie du compte rendu BMVie de l'ancienne ne doit pas
+        rester. Un texte modifie ici ou valide est garde. -> aucun | retire | garde"""
+        with self.verrou:
+            a = self.cx.execute("SELECT * FROM comptes_rendus WHERE study_uid=?", (study_uid,)).fetchone()
+            if not a:
+                return "aucun"
+            if a["source"] != "bmvie" or a["statut"] == "valide" or empreinte_cr(dict(a)) != a["bmvie_empreinte"]:
+                return "garde"
+            self.cx.execute("DELETE FROM comptes_rendus WHERE study_uid=?", (study_uid,))
+            return "retire"
+
+    def nb_ajouts(self) -> dict[str, int]:
+        return {r["study_uid"]: r["n"] for r in self.cx.execute(
+            "SELECT study_uid, COUNT(*) n FROM ajouts WHERE corbeille IS NULL GROUP BY study_uid")}
 
     # -- planches -----------------------------------------------------------
     def lire_planches(self, study_uid: str) -> dict | None:

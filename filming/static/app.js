@@ -76,7 +76,7 @@ function detail(e) {
   }
 
   const planches = e.reception === "terminee"
-    ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
+    ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length || e.nb_ajouts ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
        <a class="bouton" href="/static/planches.html?uid=${encodeURIComponent(e.study_uid)}">Préparer les planches</a></p>` : "";
 
   const alertes = e.alertes.length ? `<div class="consigne rouge">${e.alertes.map((a) => `⚠ ${texte(a)}`).join("<br>")}
@@ -91,7 +91,8 @@ function detail(e) {
       <dt>Naissance</dt><dd>${dateDicom(e.naissance) || "—"}</dd>
       <dt>Âge · sexe</dt><dd>${texte(e.age || "—")} · ${texte(e.sexe || "—")}</dd>
       <dt>Examen du</dt><dd>${dateDicom(e.date_examen, e.heure_examen) || "—"}</dd>
-      <dt>Images</dt><dd>${e.nb_images}</dd>
+      <dt>Images</dt><dd>${e.nb_images}${e.nb_ajouts ? ` + ${e.nb_ajouts} de Myrian` : ""}</dd>
+      <dt>BMVie</dt><dd>${lienBmvie(e)}</dd>
     </dl>
     ${consigne}
     ${planches}
@@ -99,6 +100,17 @@ function detail(e) {
     ${filmsDe(e.study_uid).length ? `<div class="films-examen">${filmsDe(e.study_uid).map((f) => vignette(f, true)).join("")}</div>`
       : `<p class="secondaire">Aucun film rattaché.</p>`}
     ${series}`;
+}
+
+function lienBmvie(e) {
+  // Relie a sa demande BMVie ? Toujours corrigeable a la main.
+  return e.ris_id
+    ? `${texte(e.type_examen || "Relié")} <span class="secondaire">(${texte(e.ris_motif || "relié")})</span> <button class="lien" data-relier-examen="${texte(e.study_uid)}">Changer</button>`
+    : `<span class="etat a_verifier">Non relié</span> <button data-relier-examen="${texte(e.study_uid)}">Relier à une demande BMVie</button>`;
+}
+
+function boutonFilms(l, libelle, classe) {
+  return l.length ? `<button class="${classe || ""}" data-rattacher-films="${l.map((f) => texte(f.id)).join(",")}">${libelle}</button>` : "";
 }
 
 function sansAccents(t) {
@@ -131,7 +143,7 @@ function vignette(f, petit) {
       <img src="/api/films/${encodeURIComponent(f.id)}.png" alt="Film du ${heureIso(f.recu_le)}" loading="lazy"></a>
       <div>${heureIso(f.recu_le)}</div>
       <div class="secondaire">${!f.study_uid ? "Rangé par le nom (BMVie)" : f.classement === "auto" ? "Classé automatiquement" : "Classé par " + texte(f.rattache_par || "")}</div>
-      ${petit ? `<button class="lien" data-detacher="${texte(f.id)}">Détacher</button>` : ""}</div>`;
+      ${boutonFilms([f], "Changer de dossier", "lien")}</div>`;
 }
 
 function afficher() {
@@ -246,8 +258,9 @@ function dossierPatient(p) {
       const fs = filmsDe(e.study_uid);
       return `<div class="dossier-examen">
         <h4><span>${dateDicom(e.date_examen, e.heure_examen) || heureIso(e.premiere_image)} · ${texte(e.type_examen || e.description || seriesUtiles(e).map((s) => s.description).join(", ") || "Examen")}</span>${badge(e)}</h4>
-        <div class="secondaire">${e.nb_images} images · NIV ${texte(e.niv || "—")}</div>
-        ${e.reception === "terminee" ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
+        <div class="secondaire">${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} image(s) Myrian` : ""} · NIV ${texte(e.niv || "—")}</div>
+        <div class="secondaire">BMVie : ${lienBmvie(e)}</div>
+        ${e.reception === "terminee" ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length || e.nb_ajouts ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
            <a class="bouton" href="/static/planches.html?uid=${encodeURIComponent(e.study_uid)}">Préparer les planches</a>
            <button class="lien" data-ouvrir-examen="${texte(e.study_uid)}">Détail de l'examen</button></p>` : ""}
         <div class="secondaire">Films du scanner : ${fs.length}</div>
@@ -255,7 +268,7 @@ function dossierPatient(p) {
       </div>`;
     }).join("")}
     ${libres.length ? `<div class="consigne">${libres.length} film(s) rangé(s) dans ce dossier, en attente des images.
-      Dès que l'examen arrive par l'entrée « filming », ils y seront rattachés automatiquement.</div>
+      Dès que l'examen arrive, ils y seront rattachés automatiquement. ${boutonFilms(libres, "Rattacher à un autre dossier")}</div>
       <div class="films-examen">${libres.map((f) => vignette(f, false)).join("")}</div>` : ""}`;
 }
 
@@ -330,6 +343,7 @@ async function confirmer(uid) {
 let films = [];
 let demandes = [];
 let signatureFilms = "";
+let signatureRelier = "";
 
 function proposition(f) {
   // Proposition calculee par le serveur (nom + date de naissance lus sur le film).
@@ -359,9 +373,8 @@ function afficherFilms() {
       + (f.nom_lu ? f.nom_lu + (f.naissance_lu ? " (né(e) le " + dateDicom(f.naissance_lu) + ")" : "") : "Nom non lu");
     (parJour[cle] ||= []).push(f);
   }
-  const options = `<option value="">— Choisir l'examen —</option>` + examensVisibles().map((e) =>
-    `<option value="${texte(e.study_uid)}">${texte(e.patient_nom || "Sans nom")} · ${texte(e.patient_id)} · ${heureIso(e.premiere_image)}</option>`).join("");
-  zone.innerHTML = Object.entries(parJour).map(([jour, l]) => `<div class="jour">${jour} · ${l.length} film(s)</div>
+  zone.innerHTML = Object.entries(parJour).map(([jour, l]) => `<div class="jour">${texte(jour)} · ${l.length} film(s)
+      ${boutonFilms(l, l.length > 1 ? `Rattacher les ${l.length} films à un dossier` : "Rattacher à un dossier", "principal")}</div>
     <div class="films">${l.map((f) => {
       const p = proposition(f);
       return `<div class="film libre">
@@ -372,34 +385,46 @@ function afficherFilms() {
         ${p ? `<div class="proposition">Proposé : <strong>${texte(p.patient_nom || "Sans nom")}</strong> · ${texte(p.patient_id)}
             <br><span class="secondaire">${texte(f.propose_motif || "")}</span>
             <button data-film="${texte(f.id)}" data-examen="${texte(p.study_uid)}">Confirmer</button></div>`
-          : `<div class="proposition secondaire">${texte(f.propose_motif || "En attente de l'examen")}.
-             Envoyez l'examen par l'entrée « filming » : le film sera classé automatiquement.</div>`}
-        <select data-film="${texte(f.id)}" aria-label="Autre examen pour ce film">${options}</select>
+          : `<div class="proposition secondaire">${texte(f.propose_motif || "En attente de l'examen")}.</div>`}
+        ${l.length > 1 ? boutonFilms([f], "Celui-ci seulement", "lien") : ""}
       </div>`;
     }).join("")}</div>`).join("");
 }
 
 async function rattacher(film, uid) {
   const nom = localStorage.getItem("filming.utilisateur") || "manipulateur";
-  await fetch(`/api/films/${encodeURIComponent(film)}/rattacher`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ study_uid: uid || null, utilisateur: nom }),
-  });
+  try {
+    const r = await fetch(`/api/films/${encodeURIComponent(film)}/rattacher`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ study_uid: uid || null, utilisateur: nom }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Erreur ${r.status}`);
+    toastLivret("Film rattaché.");
+  } catch (e) {
+    toastLivret("Rattachement impossible : " + e.message, true);
+  }
   signatureFilms = "";
   await charger();
 }
 
-$("films").addEventListener("change", (ev) => {
-  const s = ev.target.closest("select[data-film]");
-  if (s && s.value) rattacher(s.dataset.film, s.value);
-});
+function afficherARelier() {
+  // 30 derniers jours, sauf ceux detaches expres.
+  const limite = Date.now() - 30 * 86400000;
+  const l = examens.filter((e) => !e.ris_id && e.reception === "terminee" && e.ris_motif !== "détaché à la main"
+    && new Date(e.premiere_image) >= limite);
+  $("examens-a-relier").hidden = !l.length;
+  $("nb-a-relier").textContent = l.length || "";
+  const sig = JSON.stringify(l.map((e) => [e.study_uid, e.nb_images, e.nb_ajouts]));
+  if (sig === signatureRelier) return;  // pas de bouton redessine sous la souris
+  signatureRelier = sig;
+  $("liste-a-relier").innerHTML = l.map((e) => `<div class="ra-ligne"><div><strong>${texte(e.patient_nom || "Sans nom")}</strong>
+      <div class="secondaire">${texte(e.description || "Examen")} · reçu le ${heureIso(e.premiere_image)} · ${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} Myrian` : ""}</div></div>
+      <button data-relier-examen="${texte(e.study_uid)}">Relier à une demande BMVie</button></div>`).join("");
+}
+
 $("films").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-film]");
   if (b) rattacher(b.dataset.film, b.dataset.examen);
-});
-$("detail").addEventListener("click", (ev) => {
-  const b = ev.target.closest("button[data-detacher]");
-  if (b) rattacher(b.dataset.detacher, null);
 });
 for (const id of ["recherche", "periode", "tri"]) {
   $(id).addEventListener("input", () => { signatureFilms = ""; afficherVue(); afficherFilms(); });
@@ -437,6 +462,7 @@ async function charger() {
     b.innerHTML = msgs.map((m) => `<p>${texte(m)}</p>`).join("");
     afficherVue();
     afficherFilms();
+    afficherARelier();
   } catch (err) {
     $("reception").textContent = "Application injoignable";
     $("reception").className = "pastille ko";

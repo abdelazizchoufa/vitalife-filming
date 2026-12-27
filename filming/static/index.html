@@ -52,9 +52,15 @@
       </thead>
       <tbody id="examens"><tr><td colspan="7" class="vide">Chargement…</td></tr></tbody>
     </table>
+    <div id="examens-a-relier" hidden>
+      <h1 class="titre-films">Examens à relier <span id="nb-a-relier" class="compteur"></span></h1>
+      <p class="secondaire">Examens reçus (scanner ou Myrian) sans demande BMVie reconnue : pas de compte rendu automatique
+        tant qu'ils ne sont pas reliés.</p>
+      <div id="liste-a-relier"></div>
+    </div>
     <h1 class="titre-films">Films à classer <span id="nb-a-classer" class="compteur"></span></h1>
     <p class="secondaire">Films du scanner que l'application n'a pu ranger dans aucun dossier
-      (nom illisible ou aucun patient correspondant dans BMVie). Choisissez l'examen à la main.</p>
+      (nom illisible ou aucun patient correspondant dans BMVie). Cliquez sur « Rattacher à un dossier ».</p>
     <div id="films"><p class="vide">Aucun film à classer.</p></div>
   </section>
   <aside id="detail" class="detail" hidden></aside>
@@ -62,6 +68,7 @@
 <footer id="version" class="secondaire" style="text-align:right;padding:.25rem 1rem"></footer>
 
 <script src="/static/app.js"></script>
+<script src="/static/rattacher.js"></script>
 <script src="/static/imprimer.js"></script>
 </body>
 </html>
