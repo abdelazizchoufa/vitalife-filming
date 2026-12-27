@@ -22,3 +22,8 @@ config/livret/*.jpg
 
 # Bibliotheque tierce (Grammalecte, GPL) : fournie dans le paquet d'installation
 vendor/
+
+# Ecrits par la mise a jour sur le PC manip
+VERSION.json
+sauvegardes_programme/
+*.nouveau

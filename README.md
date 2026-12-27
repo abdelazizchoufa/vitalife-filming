@@ -3,6 +3,17 @@
 Application locale : reçoit les examens du scanner, prépare les planches et le livret A3.
 **Phases 1 (réception) et 2 (planches et PDF) terminées.** Suivantes : livret A3, MPR, production.
 
+## Mettre à jour le PC manip (déjà installé)
+
+1. Sur le PC manip : bouton vert **Code** > **Download ZIP**, puis clic droit > **Extraire tout**.
+2. Double-cliquer sur **METTRE_A_JOUR.cmd** et accepter la demande de Windows.
+3. Ensuite, le raccourci **Mettre à jour Filming** du bureau suffit.
+
+La nouvelle version est d'abord essayée sur une copie ; les données et réglages sont gardés ; si elle ne
+démarre pas, l'ancienne est remise. **Vérifier Filming** (ou `VERIFIER.cmd`) contrôle tout le poste.
+Première installation : paquet complet sur clé USB (`INSTALLER.cmd`), ce dépôt ne contient ni Python ni Orthanc.
+À chaque publication : changer `VERSION` dans `filming/__init__.py`.
+
 ## Schéma
 
 Scanner CT → PC manip (Orthanc VITAFILM + application web) → Konica « LIVRET A3 »

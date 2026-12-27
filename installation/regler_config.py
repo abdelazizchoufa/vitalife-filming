@@ -6,7 +6,7 @@ from pathlib import Path
 
 fichier = Path(__file__).resolve().parent.parent / "config" / "filming.toml"
 section, cle, valeur = sys.argv[1:4]
-lignes = fichier.read_text(encoding="utf-8").splitlines()
+lignes = fichier.read_text(encoding="utf-8-sig").splitlines()
 dans, fait = False, False
 for i, l in enumerate(lignes):
     m = re.match(r"^\s*\[(.+?)\]", l)

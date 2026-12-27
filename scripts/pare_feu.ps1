@@ -3,6 +3,7 @@
 # et la reception 11112 pour le poste Myrian s'il est renseigne (myrian.ip).
 $racine = Split-Path -Parent $PSScriptRoot
 Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
+Set-Location $racine   # sinon Python ne trouve pas le programme
 $py = $(if (Test-Path "$racine\.venv\Scripts\python.exe") { "$racine\.venv\Scripts\python.exe" } else { "$racine\python\python.exe" })
 $ip = & $py -c "from filming import config; print(config.charger().scanner_ip or '')"
 $ports = & $py -c "from filming import config; c=config.charger(); print(c.port_dicom, c.port_impression)"

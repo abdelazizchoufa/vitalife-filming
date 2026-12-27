@@ -415,6 +415,7 @@ async function charger() {
     films = await fetch("/api/films").then((r) => r.json());
     demandes = await fetch("/api/demandes").then((r) => r.json());
     $("centre").textContent = etat.centre;
+    $("version").textContent = `Version ${etat.version.version}${etat.version.empreinte ? " · " + etat.version.empreinte : " · poste de développement"}`;
     const rec = $("reception");
     rec.textContent = etat.orthanc_disponible ? `Réception active · ${etat.aet} : ${etat.port_dicom}` : "Réception arrêtée";
     rec.className = "pastille " + (etat.orthanc_disponible && !etat.disque.reception_bloquee ? "ok" : "ko");

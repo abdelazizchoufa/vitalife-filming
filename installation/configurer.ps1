@@ -83,11 +83,17 @@ if ($refaire) {
     Set-Content -Path $ini -Encoding UTF8 -Value @("BMVIE_URL=$url", "BMVIE_UTILISATEUR=$util", "BMVIE_MOT_DE_PASSE=$mdp")
     $mdp = $null
     # fichier lisible seulement par les administrateurs et l'utilisateur courant
-    icacls $ini /inheritance:r /grant:r "*S-1-5-32-544:F" "${env:USERNAME}:F" | Out-Null
+    # (celui de la session, qui fait tourner le programme, meme si un autre compte a donne les droits admin)
+    $session = (Get-CimInstance Win32_ComputerSystem).UserName
+    if (-not $session) { $session = "$env:USERDOMAIN\$env:USERNAME" }
+    icacls $ini /inheritance:r /grant:r "*S-1-5-32-544:F" "${session}:F" | Out-Null
+    if ($LASTEXITCODE) { Write-Host "   ATTENTION : droits du fichier bmvie.ini non regles." -ForegroundColor Yellow }
 }
 Regler "bmvie" "fichier_identifiants" "config/bmvie.ini"
 # Vrai test : connexion a BMVie avec ces identifiants (lecture seule, le mot de passe n'est jamais affiche)
-$test = & $py "$PSScriptRoot\tester_bmvie.py" 2>&1 | Select-Object -Last 1
+$ErrorActionPreference = "Continue"   # un avertissement de Python ne doit pas arreter l'installation
+$test = & $py "$PSScriptRoot\tester_bmvie.py" 2>$null | Select-Object -Last 1
+$ErrorActionPreference = "Stop"
 if ($test -like "OK*") { Write-Host "   $test" -ForegroundColor Green }
 else {
     Write-Host "   ECHEC : $test" -ForegroundColor Red

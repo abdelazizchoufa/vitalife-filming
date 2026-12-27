@@ -1,26 +1,28 @@
 @echo off
-rem Installation / mise a jour de Filming CT Vitalife. Double-cliquer.
-cd /d "%~dp0"
+rem Installation complete de Filming CT Vitalife (cle USB). Double-cliquer.
+rem Deja installe ? METTRE_A_JOUR.cmd suffit.
+setlocal
+title Installation Filming CT Vitalife
+set "FICHIER=%~f0"
+set "SCRIPT=%~dp0VitalifeFilming\installation\installer.ps1"
 net session >nul 2>&1
 if errorlevel 1 (
   echo Demande des droits administrateur... Repondez OUI a la question de Windows.
-  powershell -NoProfile -Command "Start-Process -FilePath \"%~f0\" -Verb RunAs"
+  powershell -NoProfile -Command "try { Start-Process -FilePath $env:FICHIER -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
   if errorlevel 1 (
-    echo.
     echo ECHEC : impossible d obtenir les droits administrateur.
-    echo Faites un clic droit sur INSTALLER.cmd puis "Executer en tant qu administrateur".
+    echo Clic droit sur INSTALLER.cmd puis "Executer en tant qu administrateur".
     pause
   )
   exit /b
 )
 echo Droits administrateur : OK
-if not exist "%~dp0VitalifeFilming\installation\installer.ps1" (
+if not exist "%SCRIPT%" (
   echo ERREUR : dossier VitalifeFilming introuvable a cote de ce fichier.
-  echo Copiez TOUT le dossier VitalifeFilming_Installation sur C:\ puis relancez.
+  echo Si vous avez ouvert le zip : clic droit sur le zip, "Extraire tout", puis lancer INSTALLER.cmd
+  echo depuis le dossier extrait.
   pause
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0VitalifeFilming\installation\installer.ps1"
-echo.
-if errorlevel 1 (echo L INSTALLATION A ECHOUE : prenez une photo de cette fenetre.) else (echo Installation terminee.)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" && (echo. & echo Installation terminee.) || (echo. & echo L INSTALLATION A ECHOUE : prenez une photo de cette fenetre.)
 pause

@@ -17,7 +17,7 @@ function Copier($de, $vers, [string[]]$xd = @(), [string[]]$xf = @()) {
     if ($LASTEXITCODE -ge 8) { throw "Copie impossible : $de" }
 }
 Write-Host "1/5 Programme (sans donnees patients, sans secrets)"
-Copier $racine $app @("$racine\.venv", "$racine\data", "$racine\runtime", "$racine\exports", "$racine\tests", "__pycache__", ".pytest_cache") @("secret.toml", "bmvie.ini", "*.pyc", "*.zip")
+Copier $racine $app @("$racine\.git", "$racine\.venv", "$racine\data", "$racine\runtime", "$racine\exports", "$racine\tests", "__pycache__", ".pytest_cache") @("secret.toml", "bmvie.ini", "*.pyc", "*.zip")
 New-Item -ItemType Directory -Force "$app\runtime" | Out-Null
 foreach ($f in "lexique_ajouts.txt", "phrases.json") { if (Test-Path "$racine\runtime\$f") { Copy-Item "$racine\runtime\$f" "$app\runtime\" } }
 
@@ -40,7 +40,9 @@ $py = "$app\python\python.exe"
 & $py "$app\installation\regler_config.py" orthanc executable "orthanc/Orthanc.exe" | Out-Null
 & $py "$app\installation\regler_config.py" bmvie fichier_identifiants "config/bmvie.ini" | Out-Null
 & $py "$app\installation\regler_config.py" pc_manip ip "A_RELEVER" | Out-Null
-Copy-Item "$racine\installation\INSTALLER.cmd", "$racine\installation\LISEZ-MOI.txt" $Sortie
+& $py "$app\outils\maj.py" marquer $app
+if ($LASTEXITCODE) { throw "VERSION.json non ecrit" }
+Copy-Item "$racine\installation\INSTALLER.cmd", "$racine\installation\DIAGNOSTIC.cmd", "$racine\installation\LISEZ-MOI.txt" $Sortie
 & $py -c "from PIL import Image, ImageDraw; im=Image.new('RGBA',(64,64),(21,101,192,255)); d=ImageDraw.Draw(im); d.rectangle((14,10,50,54),fill='white'); d.rectangle((20,18,44,30),fill=(21,101,192)); d.rectangle((20,36,44,48),fill=(21,101,192)); im.save(r'$app\installation\filming.ico', sizes=[(16,16),(32,32),(48,48),(64,64)])"
 
 $taille = [math]::Round(((Get-ChildItem $Sortie -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)

@@ -73,7 +73,7 @@ def _secret(chemin: Path) -> str:
 
 def charger(fichier: Path | None = None, surcharges: dict | None = None) -> Config:
     fichier = fichier or RACINE / "config" / "filming.toml"
-    d = tomllib.loads(fichier.read_text(encoding="utf-8"))
+    d = tomllib.loads(fichier.read_text(encoding="utf-8-sig"))
     for section, valeurs in (surcharges or {}).items():
         d.setdefault(section, {}).update(valeurs)
 

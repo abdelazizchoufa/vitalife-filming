@@ -6,7 +6,7 @@ $services = @(@{ port = 11112; script = "lancer_orthanc.ps1" }, @{ port = 11120;
 for ($i = 0; $i -lt 3; $i++) {
     if (Ecoute $services[$i].port) { continue }
     if ($taches -and $taches.Count -ge 3) { Start-ScheduledTask -TaskName $taches[$i].TaskName }
-    else { Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$racine\scripts\$($services[$i].script)`"" -WindowStyle Hidden }
+    else { Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$racine\scripts\$($services[$i].script)`"" -WorkingDirectory $racine -WindowStyle Hidden }
     Start-Sleep 5
 }
 Write-Host "Demarrage de Filming CT..."

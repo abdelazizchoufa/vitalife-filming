@@ -18,6 +18,7 @@ from . import config as config_mod
 from . import modeles as modeles_mod
 from . import pdf as pdf_mod
 from . import planches as pl
+from . import version_installee
 from .db import Base
 from .disque import etat_disque
 from .orthanc import Orthanc
@@ -80,6 +81,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True) -> FastAPI:
     cfg = cfg or config_mod.charger()
+    version = version_installee()  # lue au demarrage : dit quelle version tourne vraiment
     base = Base(cfg.base_sqlite)
     orthanc = Orthanc(cfg)
     suivi = Suivi(cfg, orthanc, base)
@@ -114,6 +116,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
     def etat():
         return {
             "centre": cfg.centre_nom,
+            "version": version,
             "aet": cfg.aet,
             "port_dicom": cfg.port_dicom,
             "orthanc_disponible": orthanc.disponible(),

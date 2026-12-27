@@ -1,0 +1,5 @@
+# Lanceurs Windows : toujours en CRLF, meme telecharges depuis GitHub.
+*.cmd -text
+# Le reste : conversion habituelle.
+*.ps1 text eol=crlf
+installation/LISEZ-MOI.txt text eol=crlf

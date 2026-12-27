@@ -84,16 +84,35 @@ OUVRIR / FERMER LE LOGICIEL
   A utiliser seulement pour une maintenance ; sinon le laisser tourner.
 
 
-5. METTRE A JOUR PLUS TARD
---------------------------
-Relancer INSTALLER.cmd depuis un nouveau dossier d'installation :
-le programme est remplace, les donnees, reglages et identifiants sont gardes.
+5. METTRE A JOUR (PC deja installe)
+-----------------------------------
+Raccourci « Mettre à jour Filming » du bureau, ou la premiere fois :
+  1. Sur le PC manip, ouvrir https://github.com/abdelazizchoufa/vitalife-filming
+     puis bouton vert « Code » > « Download ZIP ».
+  2. Clic droit sur le zip > « Extraire tout ».
+  3. Dans le dossier extrait, double-cliquer sur METTRE_A_JOUR.cmd et accepter.
+     Si Windows affiche « Windows a protege votre ordinateur » :
+     Informations complementaires > Executer quand meme.
+Ce que fait la mise a jour :
+  - elle essaie la nouvelle version sur une copie AVANT de toucher au programme ;
+  - elle attend la fin d'un envoi du scanner, sauvegarde, copie, redemarre ;
+  - si la nouvelle version ne demarre pas, elle remet l'ancienne toute seule.
+Gardes : examens, films, comptes rendus, reglages, identifiants BMVie, lexique.
+Sans internet : telecharger le zip sur un autre PC et l'extraire sur une cle.
+A faire quand aucun examen n'est en cours (le scanner attend environ 1 minute).
 
 
-6. EN CAS DE PROBLEME
+6. VERIFIER
+-----------
+« Vérifier Filming » (bureau) controle tout sans rien modifier : programme, donnees,
+services, reseau, pare-feu, BMVie, imprimante, avec un patient fictif. Il ecrit
+VERIFICATION_FILMING.txt sur le bureau (sans nom de patient ni mot de passe).
+
+
+7. EN CAS DE PROBLEME
 ---------------------
-- Verification : clic droit sur C:\VitalifeFilming\installation\verifier.ps1 >
-  Executer avec PowerShell. Chaque [ KO ] indique quoi faire.
+- « Vérifier Filming » : chaque [ KO ] indique quoi faire.
+- Journal des mises a jour : C:\VitalifeFilming\runtime\mise_a_jour.log
 - Le bandeau rouge dans l'application signale aussi un service arrete
   ou un disque presque plein.
 - Les services : Planificateur de taches > « Vitalife Filming - ... ».
