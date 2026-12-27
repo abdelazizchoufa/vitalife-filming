@@ -131,3 +131,10 @@ button.principal { background: #2e7d32; color: #fff; border: 0; }
 #liste-corbeille button { font-size: .72rem; color: #222; background: #fff; border: 1px solid var(--ligne); border-radius: 4px; }
 .page-aj.page-vide .entete-page { color: #b71c1c; }
 .page-aj.page-vide .feuille { opacity: .6; }
+
+/* Correction par IA */
+.dialogue-ia { max-width: 820px; width: 92vw; }
+.dialogue-ia fieldset { margin: .6em 0; }
+.ia-diff { white-space: pre-wrap; line-height: 1.5; max-height: 40vh; overflow: auto; }
+.ia-diff del { background: #fde2e1; color: #a1260d; }
+.ia-diff ins { background: #dcf5e3; color: #11652f; text-decoration: none; }

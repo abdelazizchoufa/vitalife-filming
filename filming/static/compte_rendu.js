@@ -786,3 +786,70 @@ document.addEventListener("keydown", (ev) => {
 });
 
 charger();
+
+// --- Correction par IA (orthographe et grammaire) --------------------------------
+// L'IA propose, le medecin accepte : rien n'est change sans son accord.
+const champsIA = { indication: "Indication", technique: "Technique", resultats: "Résultats", conclusion: "Conclusion" };
+let propositionsIA = null;
+
+fetch("/api/ia").then((r) => r.json()).then((j) => { $("btn-ia").hidden = !j.disponible; }).catch(() => {});
+
+function differences(avant, apres) {
+  // Comparaison mot a mot (plus longue sous-suite commune), pour surligner les changements.
+  const a = avant.split(/(\s+)/), b = apres.split(/(\s+)/);
+  if (a.length * b.length > 4e6) return `<del>${echapper(avant)}</del><ins>${echapper(apres)}</ins>`;
+  const n = a.length, m = b.length;
+  const t = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+  let i = 0, j = 0, html = "";
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { html += echapper(a[i]); i++; j++; }
+    else if (t[i + 1][j] >= t[i][j + 1]) { html += `<del>${echapper(a[i])}</del>`; i++; }
+    else { html += `<ins>${echapper(b[j])}</ins>`; j++; }
+  }
+  while (i < n) html += `<del>${echapper(a[i++])}</del>`;
+  while (j < m) html += `<ins>${echapper(b[j++])}</ins>`;
+  return html;
+}
+
+$("btn-ia").onclick = async () => {
+  const b = $("btn-ia");
+  const corps = Object.fromEntries(champs.map((k) => [k, $(k).value]));
+  corps.utilisateur = $("utilisateur").value.trim();
+  b.disabled = true; b.textContent = "L'IA relit…";
+  try {
+    const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/compte-rendu/ia`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
+    const j = await r.json();
+    if (!r.ok) { message(j.detail || "Correction par IA impossible.", true); return; }
+    propositionsIA = j;
+    const modifies = Object.keys(champsIA).filter((k) => j[k] && j[k].modifie);
+    const ecartes = Object.keys(champsIA).filter((k) => j[k] && j[k].alerte);
+    if (!modifies.length) {
+      message(ecartes.length ? `Aucune correction sûre : proposition écartée (${ecartes.map((k) => j[k].alerte).join(", ")}).`
+                             : "L'IA n'a trouvé aucune faute.");
+      return;
+    }
+    $("ia-champs").innerHTML = Object.keys(champsIA).filter((k) => j[k] && (j[k].modifie || j[k].alerte)).map((k) => j[k].modifie
+      ? `<fieldset><legend><label><input type="checkbox" data-ia="${k}" checked> ${champsIA[k]}</label></legend>
+         <div class="ia-diff">${differences(j[k].avant, j[k].apres)}</div></fieldset>`
+      : `<fieldset><legend>${champsIA[k]}</legend><p class="secondaire">Proposition écartée : ${echapper(j[k].alerte)}. Texte gardé tel quel.</p></fieldset>`).join("");
+    $("dialogue-ia").showModal();
+  } catch (e) {
+    message("L'IA ne répond pas (connexion Internet ?).", true);
+  } finally { b.disabled = false; b.textContent = "Corriger avec l'IA"; }
+};
+
+$("ia-accepter").onclick = () => {
+  const choisis = [...document.querySelectorAll("input[data-ia]:checked")].map((c) => c.dataset.ia);
+  if (choisis.length && cr && cr.statut === "valide" && !confirm("Le compte rendu est validé : le modifier annulera la validation. Continuer ?")) return;
+  for (const k of choisis) {
+    if ($(k).value !== propositionsIA[k].avant) continue;  // texte retape entre-temps : on n'ecrase pas
+    $(k).value = propositionsIA[k].apres;
+    modifie = true;
+    verifier(k);
+  }
+  $("dialogue-ia").close();
+  if (modifie) { $("enregistre").textContent = "Corrections appliquées…"; enregistrer(); }
+};

@@ -45,6 +45,7 @@
     </label>
     <div class="actions">
       <span id="enregistre" class="secondaire" aria-live="polite"></span>
+      <button id="btn-ia" type="button" hidden title="L'IA propose des corrections d'orthographe et de grammaire. Seul le texte médical est envoyé, jamais l'identité du patient. Rien n'est changé sans votre accord.">Corriger avec l'IA</button>
       <button id="btn-enregistrer">Enregistrer</button>
     </div>
     <fieldset class="valider">
@@ -83,6 +84,20 @@
     <iframe id="cadre" title="Aperçu du livret"></iframe>
   </section>
 </main>
+
+<dialog id="dialogue-ia" class="dialogue-ia">
+  <form method="dialog">
+    <h3>Corrections proposées par l'IA</h3>
+    <p class="secondaire">Supprimé en <del>rouge barré</del>, ajouté en <ins>vert</ins>. Décochez un champ pour le garder tel quel.
+      Chiffres, côtés et négations ne sont jamais modifiés.</p>
+    <div id="ia-champs"></div>
+    <div class="ef-ligne bas">
+      <span class="espace"></span>
+      <button value="annuler">Annuler</button>
+      <button type="button" id="ia-accepter" class="principal">Appliquer les corrections cochées</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="editeur-film" class="editeur-film">
   <form method="dialog" class="ef-grille">

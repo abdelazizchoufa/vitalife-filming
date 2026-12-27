@@ -72,6 +72,25 @@ Tests : `.venv\Scripts\python.exe -m pytest -q` (lance sa propre instance Orthan
   toute modification annule la validation. Le serveur refuse une planche contenant une
   image d'un autre examen.
 
+## Correction du compte rendu par IA
+
+Bouton **Corriger avec l'IA** sur l'écran du compte rendu : Claude (API Anthropic) propose des corrections
+d'orthographe, de grammaire et de ponctuation ; le médecin voit les changements surlignés et coche ce qu'il accepte.
+
+- Seul le texte médical est envoyé (indication, technique, résultats, conclusion) : jamais le nom,
+  la date de naissance, l'ID ni le titre de l'examen. Il faut Internet sur le PC manip.
+- Une proposition qui changerait un chiffre, un côté (droit/gauche) ou une négation est écartée automatiquement.
+- Activer : créer une clé API sur console.anthropic.com (paiement à l'usage), puis l'ajouter à
+  `config/secret.toml` du PC manip (jamais dans le dépôt) :
+
+  ```toml
+  [anthropic]
+  cle_api = "sk-ant-..."
+  ```
+
+  Redémarrer Filming. Sans clé, le bouton n'apparaît pas et tout le reste fonctionne.
+- Le module `anthropic` est installé par **Mettre à jour Filming** (Internet nécessaire).
+
 ## À relever (config/filming.toml)
 
 `scanner.aet`, `scanner.ip`, `pc_manip.ip`, `pc_manip.disque_libre_go`.

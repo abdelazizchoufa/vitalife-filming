@@ -49,6 +49,8 @@ class Config:
     myrian_ip: str | None = None
     myrian_aet: str | None = None
     a_relever: list[str] = field(default_factory=list)
+    # Correction des comptes rendus par IA (Claude) : cle API dans config/secret.toml, [anthropic] cle_api.
+    cle_ia: str | None = None
 
     @property
     def url_orthanc(self) -> str:
@@ -58,6 +60,15 @@ class Config:
     def fichier_refus(self) -> Path:
         """Present = Orthanc refuse les nouvelles images (disque presque plein)."""
         return self.dossier_runtime / "refus_disque.flag"
+
+
+def _cle_ia(chemin: Path) -> str | None:
+    """Cle API Anthropic (facultative). Jamais dans filming.toml : seulement dans secret.toml."""
+    try:
+        cle = tomllib.loads(chemin.read_text(encoding="utf-8")).get("anthropic", {}).get("cle_api", "")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return cle.strip() or None
 
 
 def _secret(chemin: Path) -> str:
@@ -121,4 +132,5 @@ def charger(fichier: Path | None = None, surcharges: dict | None = None) -> Conf
         myrian_ip=_valeur(d.get("myrian", {}).get("ip")),
         myrian_aet=_valeur(d.get("myrian", {}).get("aet")),
         a_relever=a_relever,
+        cle_ia=_cle_ia(secret),
     )

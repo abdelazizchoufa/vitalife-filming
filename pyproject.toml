@@ -3,7 +3,7 @@ name = "vitalife-filming"
 version = "0.1.0"
 description = "Filming CT local pour le CDM Vitalife"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "uvicorn[standard]", "httpx", "pydicom", "pynetdicom", "numpy", "pillow", "reportlab", "pypdf", "striprtf", "pywin32", "pypdfium2"]
+dependencies = ["anthropic", "fastapi", "uvicorn[standard]", "httpx", "pydicom", "pynetdicom", "numpy", "pillow", "reportlab", "pypdf", "striprtf", "pywin32", "pypdfium2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

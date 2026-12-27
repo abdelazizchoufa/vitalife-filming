@@ -246,6 +246,26 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         base.journaliser("compte_rendu_bmvie_manuel", study_uid, r, utilisateur=demande.utilisateur or None)
         return base.compte_rendu(study_uid)
 
+    @app.get("/api/ia")
+    def etat_ia():
+        return {"disponible": bool(cfg.cle_ia)}
+
+    @app.post("/api/examens/{study_uid}/compte-rendu/ia")
+    def corriger_ia(study_uid: str, cr: CompteRendu):
+        """Propositions de l'IA pour le texte en cours (non enregistrees : le medecin accepte ou non).
+        Seul le texte medical est envoye, jamais l'identite du patient."""
+        from . import ia
+        _dossier_ou_404(study_uid)
+        try:
+            r = ia.corriger(cfg.cle_ia, cr.model_dump(), cfg.dossier_runtime / "lexique_ajouts.txt")
+        except ia.ErreurIA as exc:
+            raise HTTPException(400, str(exc))
+        n = sum(1 for v in r.values() if v["modifie"])
+        ecartees = sum(1 for v in r.values() if v["alerte"])
+        base.journaliser("compte_rendu_ia", study_uid, f"{n} champ(s) corrige(s), {ecartees} ecarte(s)",
+                         utilisateur=cr.utilisateur or None)
+        return r
+
     @app.post("/api/examens/{study_uid}/compte-rendu/valider")
     def valider_cr(study_uid: str, v: ValidationCR):
         _dossier_ou_404(study_uid)

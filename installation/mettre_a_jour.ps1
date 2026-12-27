@@ -24,6 +24,17 @@ $maj = "$Source\outils\maj.py"
 New-Item -ItemType Directory -Force "$Cible\runtime" | Out-Null
 try { Start-Transcript -Path "$Cible\runtime\mise_a_jour.log" -Append | Out-Null } catch {}
 
+# Module de correction par IA (facultatif) : installe s'il manque et si Internet est la.
+# Un echec ne bloque jamais la mise a jour : seul le bouton « Corriger avec l'IA » reste absent.
+& $py -c "import anthropic" 2>$null
+if ($LASTEXITCODE) {
+    Write-Host "Installation du module de correction par IA (Internet)..."
+    try {
+        & $py -m pip install --quiet --disable-pip-version-check anthropic 2>&1 | Out-Host
+        if ($LASTEXITCODE) { Write-Host "Module IA non installe (pas d'Internet ou pip absent) : le reste fonctionne." -ForegroundColor Yellow }
+    } catch { Write-Host "Module IA non installe : le reste fonctionne." -ForegroundColor Yellow }
+}
+
 function Lancer-Maj { & $py $maj @args | Out-Host; return ($LASTEXITCODE -eq 0) }
 function Lire-Config($expr) {
     Push-Location $Cible
