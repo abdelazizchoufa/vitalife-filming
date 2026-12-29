@@ -28,7 +28,7 @@ FICHIERS = ("METTRE_A_JOUR.cmd", "VERIFIER.cmd", "README.md", "pyproject.toml")
 PERSONNALISABLES = ("config/modeles.toml", "config/lexique_medical.txt")
 INDISPENSABLES = (
     "filming/__init__.py", "filming/main.py", "filming/db.py", "filming/composition.py", "filming/impression.py",
-    "filming/static/index.html", "filming/static/compte_rendu.js", "scripts/lancer_app.ps1",
+    "filming/static/index.html", "filming/static/commun.js", "filming/static/compte_rendu.js", "scripts/lancer_app.ps1",
     "scripts/lancer_orthanc.ps1", "scripts/lancer_impression.ps1", "outils/ocr.ps1", "outils/essai.py",
     "installation/mettre_a_jour.ps1", "installation/services.ps1", "config/filming.toml", *PERSONNALISABLES)
 SAUVEGARDES = "sauvegardes_programme"

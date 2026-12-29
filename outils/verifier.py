@@ -231,6 +231,17 @@ def main() -> int:
     port = ps(f"(Get-Printer -Name '{cfg.imprimante}').PortName | ForEach-Object {{ (Get-PrinterPort -Name $_).PrinterHostAddress }}")
     if port and port[0]:
         res(any(ouvert(port[0], p) for p in (9100, 515, 80)), f"Konica {port[0]} joignable", "allumee ? cable ?", False)
+    if cfg.finition == "livret" and cfg.imprimante_ip:
+        from filming import ipp
+        try:
+            e = ipp.etat(cfg.imprimante_ip)
+            res(e["agrafe_centre"] and e["pli"], "La Konica sait plier et agrafer le livret",
+                "module de finition absent ? sinon finition = \"aucune\" dans config\\filming.toml", False)
+            res(e["a3"], "Papier A3 dans un bac", "mettre du papier A3", False)
+            if e["raisons"]:
+                res(False, "Etat de la Konica", e["raisons"], False)
+        except Exception as exc:
+            res(False, f"Konica {cfg.imprimante_ip} (envoi direct)", str(exc), False)
     return fin()
 
 

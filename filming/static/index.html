@@ -5,35 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Filming CT - CDM Vitalife</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/commun.js"></script>
 </head>
 <body>
 <header>
+  <img class="logo" src="/static/logo.png" alt="Vitalife">
   <div class="marque">
-    <strong id="centre">CDM Vitalife</strong>
-    <span>Filming CT</span>
+    <strong>Filming CT</strong>
+    <span id="centre">CDM Vitalife</span>
   </div>
-  <div id="reception" class="pastille">Réception…</div>
-  <div id="disque" class="disque" title="Espace libre du disque des images">
-    <div class="jauge"><div id="jauge"></div></div>
-    <span id="disque-texte">Disque…</span>
+  <div class="services" aria-label="État des appareils">
+    <span id="disque" class="secondaire" title="Espace libre du disque des images"></span>
+    <span id="reception" class="service">Réception…</span>
+    <span id="bmvie" class="service" hidden></span>
+    <span id="konica" class="service" hidden></span>
   </div>
+  <div class="affichage" role="group" aria-label="Affichage"></div>
 </header>
+<div class="onglets" role="tablist" aria-label="Vues">
+  <button id="vue-jour" role="tab">Aujourd'hui</button>
+  <button id="vue-patients" role="tab">Dossiers patients</button>
+  <button id="vue-examens" role="tab">Examens reçus</button>
+  <button id="vue-classer" role="tab">À classer <span id="nb-classer" class="compteur"></span></button>
+</div>
 
-<div id="bandeau" class="bandeau" hidden></div>
+<div id="bandeau" class="bandeau" role="alert" hidden></div>
 
-<main>
+<main id="accueil" class="accueil">
   <section class="liste">
-    <div class="onglets" role="tablist">
-      <button id="vue-jour" role="tab">Aujourd'hui</button>
-      <button id="vue-patients" role="tab" class="actif">Dossiers patients</button>
-      <button id="vue-examens" role="tab">Examens reçus</button>
-    </div>
-    <div class="outils-liste">
-      <input id="recherche" type="search" placeholder="Rechercher un nom ou un ID…" aria-label="Rechercher un patient">
+    <div id="rappel-classer" class="rappel" hidden><i data-ic="alerte"></i><span id="rappel-texte" class="espace"></span>
+      <button id="aller-classer" type="button">Classer maintenant</button></div>
+    <div class="outils-liste" id="outils-liste">
+      <div id="jour-nav" class="jour-nav">
+        <button id="jour-avant" class="discret" type="button" title="Jour précédent" aria-label="Jour précédent"><i data-ic="retour"></i></button>
+        <h1 id="jour-titre" aria-live="polite"></h1>
+        <button id="jour-apres" class="discret" type="button" title="Jour suivant" aria-label="Jour suivant"><i data-ic="suite"></i></button>
+        <button id="jour-retour" type="button" class="petit" title="Revenir à aujourd'hui" hidden>Aujourd'hui</button>
+      </div>
+      <div id="filtres" class="filtres" role="group" aria-label="Filtrer"></div>
+      <div class="champ-recherche"><i data-ic="chercher"></i>
+        <input id="recherche" type="search" spellcheck="false" autocomplete="off" placeholder="Rechercher un patient (nom ou numéro)" aria-label="Rechercher un patient"></div>
       <select id="periode" aria-label="Période">
+        <option value="tout" selected>Toutes les dates</option>
         <option value="jour">Aujourd'hui</option>
         <option value="semaine">7 derniers jours</option>
-        <option value="tout" selected>Tout</option>
       </select>
       <select id="tri" aria-label="Trier par">
         <option value="date">Plus récents d'abord</option>
@@ -41,31 +56,33 @@
       </select>
       <span id="compte" class="secondaire"></span>
     </div>
-    <div id="tableau" class="tableau" hidden></div>
+    <div id="tableau" hidden></div>
     <div id="patients" class="patients"></div>
     <table id="table-examens" hidden>
       <thead>
         <tr>
-          <th>Reçu</th><th>Patient</th><th>ID</th><th>Examen</th>
+          <th>Patient</th><th>Examen</th><th class="masquable">Reçu le</th>
           <th class="num">Images</th><th class="num">Films</th><th>Réception</th>
         </tr>
       </thead>
-      <tbody id="examens"><tr><td colspan="7" class="vide">Chargement…</td></tr></tbody>
+      <tbody id="examens"><tr><td colspan="6" class="vide">Chargement…</td></tr></tbody>
     </table>
-    <div id="examens-a-relier" hidden>
-      <h1 class="titre-films">Examens à relier <span id="nb-a-relier" class="compteur"></span></h1>
-      <p class="secondaire">Examens reçus (scanner ou Myrian) sans demande BMVie reconnue : pas de compte rendu automatique
-        tant qu'ils ne sont pas reliés.</p>
-      <div id="liste-a-relier"></div>
+    <div id="a-classer" class="classer" hidden>
+      <section>
+        <h1>Films sans dossier</h1>
+        <p class="secondaire">Le nom sur ces films est illisible, ou aucun patient ne correspond dans BMVie. Choisissez le dossier où les ranger.</p>
+        <div id="films"><p class="vide">Aucun film à classer.</p></div>
+      </section>
+      <section id="examens-a-relier" hidden>
+        <h1>Examens sans demande BMVie</h1>
+        <p class="secondaire">Tant qu'un examen n'est pas relié à sa demande, son compte rendu n'arrive pas tout seul.</p>
+        <div id="liste-a-relier" class="lot"></div>
+      </section>
     </div>
-    <h1 class="titre-films">Films à classer <span id="nb-a-classer" class="compteur"></span></h1>
-    <p class="secondaire">Films du scanner que l'application n'a pu ranger dans aucun dossier
-      (nom illisible ou aucun patient correspondant dans BMVie). Cliquez sur « Rattacher à un dossier ».</p>
-    <div id="films"><p class="vide">Aucun film à classer.</p></div>
   </section>
-  <aside id="detail" class="detail" hidden></aside>
+  <aside id="detail" class="detail" aria-label="Dossier choisi" hidden></aside>
 </main>
-<footer id="version" class="secondaire" style="text-align:right;padding:.25rem 1rem"></footer>
+<footer class="pied"><span id="config"></span><span id="version"></span></footer>
 
 <script src="/static/app.js"></script>
 <script src="/static/rattacher.js"></script>

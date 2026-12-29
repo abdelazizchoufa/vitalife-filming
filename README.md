@@ -77,9 +77,16 @@ Tests : `.venv\Scripts\python.exe -m pytest -q` (lance sa propre instance Orthan
 Bouton **Corriger avec l'IA** sur l'écran du compte rendu : Claude (API Anthropic) propose des corrections
 d'orthographe, de grammaire et de ponctuation ; le médecin voit les changements surlignés et coche ce qu'il accepte.
 
-- Seul le texte médical est envoyé (indication, technique, résultats, conclusion) : jamais le nom,
-  la date de naissance, l'ID ni le titre de l'examen. Il faut Internet sur le PC manip.
-- Une proposition qui changerait un chiffre, un côté (droit/gauche) ou une négation est écartée automatiquement.
+- Le même bouton signale les **phrases qui ne vont pas ensemble** (`filming/coherence.py`) : côté, étage ou mesure différents
+  entre résultats et conclusion, conclusion non décrite, reste d'un autre compte rendu… L'IA cite la phrase, elle ne
+  propose jamais de version : le médecin décide. Une phrase citée qui n'existe pas dans le texte est jetée.
+  Organe homme / femme et nom du scanner (`[scanner] nom`) sont vérifiés sur le PC, sans IA.
+- Seul le texte médical est envoyé (titre de l'examen, indication, technique, résultats, conclusion). Le nom du patient et des médecins,
+  les numéros, les dates et les téléphones écrits dans ce texte sont remplacés par des repères avant l'envoi
+  (`filming/anonyme.py`). Limite : un nom mal orthographié et sans « M. / Mme » n'est pas reconnu. Il faut Internet.
+- Une proposition qui changerait un chiffre, un côté, une négation, un terme en son contraire, ou qui remplacerait
+  un mot par un autre est écartée automatiquement.
+- Modèle : `[ia] modele` dans `config/filming.toml` (Haiku 5.5 par défaut).
 - Activer : créer une clé API sur console.anthropic.com (paiement à l'usage), puis l'ajouter à
   `config/secret.toml` du PC manip (jamais dans le dépôt) :
 

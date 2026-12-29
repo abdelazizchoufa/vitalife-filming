@@ -252,19 +252,38 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     @app.post("/api/examens/{study_uid}/compte-rendu/ia")
     def corriger_ia(study_uid: str, cr: CompteRendu):
-        """Propositions de l'IA pour le texte en cours (non enregistrees : le medecin accepte ou non).
+        """Propositions de l'IA pour le texte en cours (non enregistrees : le medecin accepte ou non),
+        et phrases qui ne vont pas ensemble (signalees, jamais modifiees).
         Seul le texte medical est envoye, jamais l'identite du patient."""
-        from . import ia
-        _dossier_ou_404(study_uid)
-        try:
-            r = ia.corriger(cfg.cle_ia, cr.model_dump(), cfg.dossier_runtime / "lexique_ajouts.txt")
-        except ia.ErreurIA as exc:
-            raise HTTPException(400, str(exc))
+        from concurrent.futures import ThreadPoolExecutor
+
+        from . import coherence, ia
+        e = _dossier_ou_404(study_uid)
+        d = base.demande(e.get("ris_id")) or {}
+        noms = [e.get("patient_nom"), d.get("nom"), d.get("adresse_par"), cr.medecin,
+                *(f.get("nom_lu") for f in _films_dossier(study_uid))]
+        numeros = [e.get("patient_id"), e.get("niv"), d.get("patient_bmvie"), d.get("id"), e.get("naissance")]
+        noms, numeros, texte = [n for n in noms if n], [str(n) for n in numeros if n], cr.model_dump()
+        with ThreadPoolExecutor(1) as fil:  # les deux relectures en meme temps : le medecin n'attend pas plus
+            relecture = fil.submit(coherence.verifier, cfg.cle_ia, texte, cfg.modele_ia, noms, numeros)
+            try:
+                r = ia.corriger(cfg.cle_ia, texte, cfg.dossier_runtime / "lexique_ajouts.txt", cfg.modele_ia, noms, numeros)
+            except ia.ErreurIA as exc:
+                raise HTTPException(400, str(exc))
+            remarques, panne = coherence.regles_locales(texte, e.get("sexe") or d.get("sexe"), cfg.scanner_nom), None
+            try:
+                deja = {(x["champ"], x["ligne"]) for x in remarques}
+                remarques += [x for x in relecture.result() if (x["champ"], x["ligne"]) not in deja]
+            except Exception as exc:  # la correction reste utilisable : le medecin sait que la logique n'a pas ete relue
+                panne = str(exc) if isinstance(exc, ia.ErreurIA) else "vérification impossible"
+                logging.getLogger("filming").warning("Coherence du compte rendu non verifiee : %s", type(exc).__name__)
+        remarques.sort(key=lambda x: x["champ"] == "technique")  # le plus important d'abord, le nom du scanner a la fin
         n = sum(1 for v in r.values() if v["modifie"])
         ecartees = sum(1 for v in r.values() if v["alerte"])
-        base.journaliser("compte_rendu_ia", study_uid, f"{n} champ(s) corrige(s), {ecartees} ecarte(s)",
+        base.journaliser("compte_rendu_ia", study_uid,
+                         f"{n} champ(s) corrige(s), {ecartees} ecarte(s), {len(remarques)} phrase(s) a relire",
                          utilisateur=cr.utilisateur or None)
-        return r
+        return {**r, "remarques": remarques, "coherence_panne": panne}
 
     @app.post("/api/examens/{study_uid}/compte-rendu/valider")
     def valider_cr(study_uid: str, v: ValidationCR):
@@ -537,9 +556,36 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     @app.get("/api/tableau")
     def tableau(jour: str = ""):
-        """Tous les scanners du jour et ce qu'il reste a faire pour chacun."""
+        """Tous les scanners du jour et ce qu'il reste a faire pour chacun.
+        anciens : livrets prets des 7 jours precedents, jamais imprimes (sinon personne ne les voit plus)."""
         from datetime import date as _date
-        j = jour or _date.today().isoformat()
+        try:
+            j = (_date.fromisoformat(jour) if jour else _date.today()).isoformat()
+        except ValueError:
+            raise HTTPException(400, "Date illisible.")
+        lignes = _lignes_jour(j)
+        vus = {x["uid"] for x in lignes}
+        return {"jour": j, "lignes": lignes,
+                "anciens": [x for x in _livrets_oublies() if x["uid"] not in vus] if j == _date.today().isoformat() else []}
+
+    oublies: dict = {"cle": None, "lignes": []}
+
+    def _livrets_oublies() -> list[dict]:
+        """Relu au plus une fois par minute : la page interroge le tableau toutes les 3 secondes."""
+        import time
+        from datetime import date as _date, timedelta
+        auj = _date.today()
+        cle = (auj, int(time.monotonic() // 60))
+        if oublies["cle"] != cle:
+            par_uid: dict = {}
+            for i in range(1, 8):
+                for x in _lignes_jour((auj - timedelta(days=i)).isoformat()):
+                    par_uid.setdefault(x["uid"], x)
+            oublies["lignes"] = [x for x in par_uid.values() if x["niveau"] == "a_faire"]
+            oublies["cle"] = cle
+        return [x for x in oublies["lignes"] if not base.impressions(x["uid"])]  # imprime a l'instant : disparait
+
+    def _lignes_jour(j: str) -> list[dict]:
         jd = j.replace("-", "")
         examens = [e for e in base.examens(500)]
         par_ris: dict = {}
@@ -587,16 +633,22 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
             if not imp and e and e.get("ris_id"):  # imprime avant l'arrivee de l'examen
                 imp = base.impressions("ris:" + e["ris_id"])
             a_cr = bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip())
+            attend = depuis = None
             if not fs and not _ajouts_gardes(uid):
-                etape, niveau = "En attente des films du scanner", "attente"
+                etape, niveau, attend = "En attente des films du scanner", "attente", "films"
+                depuis = (d or {}).get("date") or (e or {}).get("premiere_image")
             elif not a_cr:
-                etape, niveau = "En attente du compte rendu", "attente"
+                etape, niveau, attend = "En attente du compte rendu", "attente", "compte_rendu"
+                depuis = max((x["recu_le"] for x in _films_dossier(uid) + _ajouts_dossier(uid) if x.get("recu_le")), default=None)
             elif not imp:
                 etape, niveau = "Prêt : livret à imprimer", "a_faire"
             else:
                 etape, niveau = "Livret imprimé", "fait"
             out.append({
-                "uid": uid, "heure": (d or {}).get("date", "")[11:16] or (e or {}).get("heure_examen", "")[:4],
+                "uid": uid, "date": (d or {}).get("date", "")[:10] or _iso((e or {}).get("date_examen")),
+                "numero": " ".join(str(n) for n in ((d or {}).get("patient_bmvie"), (e or {}).get("patient_id"), (e or {}).get("niv")) if n),
+                "attend": attend, "depuis": depuis,
+                "heure": (d or {}).get("date", "")[11:16] or (e or {}).get("heure_examen", "")[:4],
                 "nom": (d or {}).get("nom") or ((e or {}).get("patient_nom") or "").replace("^", " "),
                 "examen": (d or {}).get("libelle") or (e or {}).get("type_examen") or (e or {}).get("description") or "",
                 "images": (e or {}).get("nb_images"), "films": len(fs),
@@ -604,8 +656,36 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 "signature": bool((cr.get("medecin") or "").strip()),
                 "imprime_le": imp[0]["horodatage"] if imp else None, "nb_impressions": len(imp),
                 "etape": etape, "niveau": niveau})
-        out.sort(key=lambda x: x["heure"] or "")
-        return {"jour": j, "lignes": out}
+        out.sort(key=lambda x: (x["heure"] or "").replace(":", ""))
+        return out
+
+    def _iso(d: str | None) -> str:
+        return f"{d[:4]}-{d[4:6]}-{d[6:]}" if d and len(d) == 8 else ""
+
+    konica: dict = {"lu": None, "rep": None}
+    verrou_konica = threading.Lock()
+
+    @app.get("/api/imprimante")
+    def imprimante():
+        """La Konica est-elle prete ? Lecture seule, au plus une fois par minute, rien n'est imprime."""
+        import time
+        from . import ipp
+        if not cfg.imprimante_ip:
+            return {"configuree": False}
+        with verrou_konica:
+            if konica["lu"] is None or time.monotonic() - konica["lu"] > 55:
+                try:
+                    x = ipp.etat(cfg.imprimante_ip)
+                    soucis = [x["raisons"]] if x["raisons"] else []
+                    if not x["a3"]:
+                        soucis.append("pas de papier A3")
+                    if cfg.finition == "livret" and not (x["agrafe_centre"] and x["pli"]):
+                        soucis.append("pliage et agrafage indisponibles")
+                    konica["rep"] = {"configuree": True, "joignable": True, "soucis": ", ".join(soucis)}
+                except ipp.ErreurImpression:
+                    konica["rep"] = {"configuree": True, "joignable": False, "soucis": "ne répond pas"}
+                konica["lu"] = time.monotonic()
+            return konica["rep"]
 
     @app.get("/api/examens/{study_uid}/impressions")
     def impressions(study_uid: str):
@@ -631,24 +711,28 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     verrou_impression = threading.Lock()
 
-    def _imprimer(pdf: bytes, nom_travail: str) -> int:
-        """Une seule impression a la fois ; une erreur d'imprimante devient un message clair."""
-        from . import imprimante
+    def _imprimer(pdf: bytes, nom_travail: str, plier: bool = False) -> tuple[int, str]:
+        """(faces, avertissement). Une seule impression a la fois ; une erreur d'imprimante devient
+        un message clair. Finition « livret » : envoi direct a la Konica, plie et agrafe."""
+        from . import imprimante, ipp
         if not verrou_impression.acquire(blocking=False):
             raise HTTPException(409, "Une impression est déjà en cours, patientez.")
         try:
-            return imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail=nom_travail)
+            if cfg.finition == "livret" and cfg.imprimante_ip:
+                faces = livret_mod.nb_pages(pdf)
+                return faces, ipp.imprimer(cfg.imprimante_ip, pdf, faces, nom_travail, plier)
+            return imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail=nom_travail), ""
         except imprimante.ErreurImpression as exc:
             raise HTTPException(400, str(exc))
         except Exception as exc:
-            raise HTTPException(502, f"L'imprimante n'a pas accepté le travail ({type(exc).__name__}).")
+            raise HTTPException(502, f"L'imprimante n'a pas accepté le travail : vérifiez qu'elle est allumée, puis réessayez ({type(exc).__name__}).")
         finally:
             verrou_impression.release()
 
     @app.get("/api/examens/{study_uid}/livret/plan")
     def plan_livret(study_uid: str):
         """Ce que contiendra le livret, avant de l'imprimer."""
-        _dossier_ou_404(study_uid)
+        e = _dossier_ou_404(study_uid)
         compo = _composition(study_uid)
         remplies = compo_mod.pages_remplies(compo)
         if not remplies:
@@ -656,19 +740,20 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         places = set(compo_mod.refs(compo))
         n_films = sum(1 for r in places if r.startswith("f:"))
         n_ajouts = sum(1 for r in places if r.startswith("a:"))
-        plan = livret_mod.pages_livret([None] * len(remplies))
         cr = base.compte_rendu(study_uid) or {}
-        return {"pages": len(plan), "pages_images": len(remplies), "films": n_films, "ajouts": n_ajouts,
+        pages_cr = livret_mod.nb_pages_cr(base, e, cr, cfg.centre)
+        plan = livret_mod.pages_livret([None] * len(remplies), pages_cr)
+        return {"pages": len(plan), "pages_cr": pages_cr, "pages_images": len(remplies), "films": n_films, "ajouts": n_ajouts,
                 "films_total": len(_films_dossier(study_uid)), "ajouts_total": len(_ajouts_dossier(study_uid)),
                 "blanches": sum(1 for x in plan if x[0] == "blanche"), "feuilles": len(plan) // 4,
+                "plie": cfg.finition == "livret" and bool(cfg.imprimante_ip),
                 "compte_rendu": bool((cr.get("resultats") or "").strip() or (cr.get("conclusion") or "").strip()),
                 "signature": bool((cr.get("medecin") or "").strip()), "valide": cr.get("statut") == "valide",
                 "alerte_identite": _alerte_identite(study_uid)}
 
     @app.post("/api/examens/{study_uid}/livret/imprimer")
     def imprimer_livret(study_uid: str, demande: ImportCR):
-        """Impression directe sur la Konica (A3 paysage, recto-verso bord court, 600 dpi, centre)."""
-        from . import imprimante
+        """Impression directe sur la Konica (A3, recto-verso bord court, plie et agrafe au centre)."""
         e = _dossier_ou_404(study_uid)
         cr = base.compte_rendu(study_uid)
         try:
@@ -677,15 +762,16 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                                      float(cfg.centre.get("marge_impression_mm", 0)))
         except livret_mod.ErreurLivret as exc:
             raise HTTPException(400, str(exc))
-        faces = _imprimer(pdf, "Livret CT")
-        base.journaliser("impression_livret", study_uid, f"{cfg.imprimante} : {faces} faces A3",
+        faces, avertissement = _imprimer(pdf, "Livret CT", plier=True)
+        plie = cfg.finition == "livret" and bool(cfg.imprimante_ip)
+        base.journaliser("impression_livret", study_uid, f"{cfg.imprimante} : {faces} faces A3{', plie et agrafe' if plie else ''}",
                          utilisateur=demande.utilisateur or None)
-        return {"ok": True, "faces": faces, "feuilles": (faces + 1) // 2}
+        return {"ok": True, "faces": faces, "feuilles": (faces + 1) // 2, "plie": plie,
+                "avertissement": avertissement}
 
     @app.post("/api/examens/{study_uid}/mire-contraste/imprimer")
     def imprimer_mire(study_uid: str):
         """Une feuille A3 : le meme morceau de film avec 6 courbes de contraste numerotees."""
-        from . import imprimante
         _dossier_ou_404(study_uid)
         films = _films_examen(study_uid)
         if not films:

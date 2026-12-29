@@ -23,16 +23,16 @@ function creerFenetreRattacher() {
   const d = document.createElement("dialog");
   d.id = "rattacher";
   d.className = "rattacher";
-  d.innerHTML = `<div class="ra-tete"><h2 id="ra-titre"></h2><button type="button" id="ra-fermer" aria-label="Fermer">✕</button></div>
+  d.innerHTML = `<div class="ra-tete"><h2 id="ra-titre"></h2><button type="button" class="discret" id="ra-fermer" aria-label="Fermer">${ic("fermer")}Fermer</button></div>
     <p id="ra-sujet" class="secondaire"></p>
     <div class="ra-outils">
-      <input id="ra-recherche" type="search" placeholder="Rechercher un nom, un numéro…" aria-label="Rechercher un dossier">
-      <label>Patient d'un autre jour : <input id="ra-jour" type="date"></label>
+      <input id="ra-recherche" type="search" autofocus spellcheck="false" placeholder="Rechercher un nom ou un numéro" aria-label="Rechercher un dossier">
+      <label>Patient d'un autre jour <input id="ra-jour" type="date"></label>
       <button type="button" id="ra-bmvie">Chercher dans BMVie</button>
     </div>
     <p id="ra-message" class="ra-message" role="status" hidden></p>
     <div id="ra-liste" class="ra-liste"></div>
-    <div class="ra-pied"><button type="button" class="lien" id="ra-detacher">Détacher (ne plus relier automatiquement)</button></div>`;
+    <div class="ra-pied"><button type="button" class="lien" id="ra-detacher">Retirer de son dossier actuel</button></div>`;
   document.body.append(d);
   $("ra-fermer").onclick = () => d.close();
   $("ra-recherche").addEventListener("input", listerDossiers);
@@ -87,8 +87,8 @@ function listerDossiers() {
     return `<div class="ra-ligne ${x.note >= 0.9 ? "ra-proche" : ""}">
       <div><strong>${texte(x.nom || "Sans nom")}</strong> ${x.naissance ? `<span class="secondaire">né(e) le ${dateDicom(x.naissance)}</span>` : ""}
         <div class="secondaire">${texte(x.libelle || "")} · ${heureIso(x.date)}${x.numero ? " · N° " + texte(x.numero) : ""}${x.contenu ? " · " + texte(x.contenu) : ""}</div></div>
-      <span class="etat ${x.recu ? "complet" : "en_cours"}">${x.recu ? "Examen reçu" : "Demande BMVie"}</span>
-      <button type="button" class="${attente ? "ra-attention" : x.note >= 0.9 ? "principal" : ""}" data-vers="${texte(x.vers)}" ${different ? 'data-different="1"' : ""}>${attente ? "Nom différent : confirmer" : "Rattacher ici"}</button>
+      <span class="etat ${x.recu ? "complet" : "info"}">${x.recu ? ic("coche") + "Examen reçu" : "Demande BMVie"}</span>
+      <button type="button" class="${attente ? "ra-attention" : x.note >= 0.9 ? "principal" : ""}" data-vers="${texte(x.vers)}" ${different ? 'data-different="1"' : ""}>${attente ? "Nom différent : cliquer encore pour confirmer" : "Choisir"}</button>
     </div>`;
   }).join("") : `<p class="vide">Aucun dossier. Choisissez le jour de l'examen puis « Chercher dans BMVie ».</p>`;
 }
@@ -107,7 +107,7 @@ async function chercherJourBmvie() {
   try {
     const l = await appelerRattacher("/api/demandes/chercher", { jour });
     RATT.extra = RATT.extra.concat(l);
-    messageRattacher(l.length ? `${l.length} scanner(s) enregistré(s) ce jour-là, ajoutés à la liste.` : "Aucun scanner enregistré dans BMVie ce jour-là.");
+    messageRattacher(l.length ? `${pl(l.length, "scanner trouvé", "scanners trouvés")} ce jour-là, ${l.length > 1 ? "ajoutés" : "ajouté"} à la liste.` : "Aucun scanner enregistré dans BMVie ce jour-là.");
     listerDossiers();
   } catch (e) { messageRattacher(e.message, true); }
 }
@@ -118,14 +118,15 @@ async function envoyerRattachement(vers) {
   try {
     if (RATT.examen) {
       const r = await appelerRattacher(`/api/examens/${encodeURIComponent(RATT.examen)}/demande`, { ris_id: vers, utilisateur });
+      $("rattacher").close();
       toastLivret((vers ? "Examen relié à son dossier BMVie." : "Examen détaché.")
-        + (r.films_rattaches ? ` ${r.films_rattaches} film(s) rattaché(s) avec lui.` : "")
+        + (r.films_rattaches ? ` ${pl(r.films_rattaches, "film rangé", "films rangés")} avec lui.` : "")
         + (r.compte_rendu_garde ? " Attention : le compte rendu déjà écrit a été gardé, vérifiez-le." : ""), r.compte_rendu_garde);
     } else {
       const r = await appelerRattacher("/api/films/rattacher", { films: RATT.films, vers, utilisateur });
-      toastLivret(vers ? `${r.films} film(s) rattaché(s).` : `${r.films} film(s) détaché(s) : voir « Films à classer ».`);
+      $("rattacher").close();
+      toastLivret(vers ? `${pl(r.films, "film rangé", "films rangés")}.` : `${pl(r.films, "film retiré", "films retirés")} : voir l'onglet « À classer ».`);
     }
-    $("rattacher").close();
     signatureFilms = "";
     await charger();
   } catch (e) { messageRattacher(e.message || "L'application ne répond pas.", true); }
@@ -138,7 +139,7 @@ function ouvrirRattacher({ films: ids = [], examen = null }) {
   const f = fs.find((x) => x.nom_lu) || {};
   Object.assign(RATT, { films: ids, examen, confirmer: null, extra: [],
     nom: e ? e.patient_nom || "" : f.nom_lu || "", naissance: e ? e.naissance || "" : f.naissance_lu || "" });
-  $("ra-titre").textContent = e ? "Relier cet examen à sa demande BMVie" : `Rattacher ${ids.length} film(s) à un dossier`;
+  $("ra-titre").textContent = e ? "Quelle est la demande BMVie de cet examen ?" : `Dans quel dossier ranger ${ids.length > 1 ? `ces ${ids.length} films` : "ce film"} ?`;
   $("ra-sujet").textContent = (e ? "Nom sur l'examen : " : "Nom lu sur le film : ") + (RATT.nom || "aucun")
     + (RATT.naissance ? ` · né(e) le ${dateDicom(RATT.naissance)}` : " · date de naissance absente");
   $("ra-recherche").value = "";

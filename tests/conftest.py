@@ -1,6 +1,7 @@
 """Instance Orthanc de test, isolee (ports 11113/8044, dossier temporaire)."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -16,14 +17,17 @@ from filming.db import Base  # noqa: E402
 from filming.orthanc import Orthanc  # noqa: E402
 from filming.suivi import Suivi  # noqa: E402
 
-PORT_DICOM_TEST = 11113
-PORT_HTTP_TEST = 8044
+# FILMING_TEST_DECALAGE : pour lancer plusieurs groupes de tests en meme temps (un Orthanc chacun)
+_DECALAGE = int(os.environ.get("FILMING_TEST_DECALAGE", 0))
+PORT_DICOM_TEST = 11113 + _DECALAGE
+PORT_HTTP_TEST = 8044 + _DECALAGE
 
 
 @pytest.fixture(scope="session")
 def cfg_test(tmp_path_factory):
     d = tmp_path_factory.mktemp("vitafilm")
     return config.charger(surcharges={
+        "imprimante": {"ip": "", "finition": "aucune"},  # jamais la vraie Konica pendant les tests
         "bmvie": {"fichier_identifiants": ""},  # jamais le vrai BMVie pendant les tests
         "orthanc": {"port_dicom": PORT_DICOM_TEST, "port_http": PORT_HTTP_TEST,
                     "dossier_stockage": str(d / "stockage"), "age_stable_s": 2},

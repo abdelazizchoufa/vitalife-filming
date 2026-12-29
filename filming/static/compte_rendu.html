@@ -6,119 +6,132 @@
 <title>Compte rendu et livret - Filming CT</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/compte_rendu.css">
+<script src="/static/commun.js"></script>
 </head>
-<body>
+<body class="page-cr">
 <header>
+  <a href="/" class="retour" title="Retour aux dossiers"><i data-ic="retour"></i>Dossiers</a>
   <div class="marque">
-    <a href="/" class="retour" title="Retour aux dossiers">‹ Dossiers</a>
     <strong id="patient">Chargement…</strong>
     <span id="examen"></span>
   </div>
-  <div id="statut" class="pastille">…</div>
+  <div id="parcours" class="parcours" aria-label="Où en est ce dossier"></div>
+  <div class="affichage" role="group" aria-label="Affichage"></div>
+  <button id="imprimer" class="principal" type="button" title="Envoie le livret à la Konica, après confirmation"><i data-ic="imprimer"></i>Imprimer le livret</button>
 </header>
 
-<div id="bandeau" class="bandeau" hidden></div>
+<div id="bandeau" class="bandeau" role="alert" hidden></div>
 
 <main class="cr">
-  <section class="redaction">
-    <div class="source-bmvie">
-      <span id="source">…</span>
-      <button id="importer" type="button" title="Relire le compte rendu tapé dans BMVie (lecture seule)">Récupérer depuis BMVie</button>
+  <section class="redaction" aria-label="Compte rendu">
+    <div class="champs">
+      <div class="source-bmvie">
+        <span id="source">…</span>
+        <button id="importer" class="petit" type="button" title="Relire le compte rendu tapé dans BMVie (lecture seule)">Reprendre depuis BMVie</button>
+      </div>
+      <div class="champ"><label for="titre">Titre</label>
+        <input id="titre" type="text" autocomplete="off"></div>
+      <div class="champ"><label for="indication">Indication</label>
+        <textarea id="indication" rows="2"></textarea></div>
+      <div class="champ"><label for="technique">Technique</label>
+        <textarea id="technique" rows="3" placeholder="Ex. : acquisition hélicoïdale sans injection, reconstructions…"></textarea></div>
+      <div class="champ"><label for="resultats">Résultats</label>
+        <textarea id="resultats" rows="10" placeholder="Une ligne commençant par « - » devient une puce."></textarea></div>
+      <div class="champ"><label for="conclusion">Conclusion</label>
+        <textarea id="conclusion" rows="3"></textarea></div>
+      <div class="champ"><label for="medecin">Médecin signataire</label>
+        <input id="medecin" type="text" placeholder="Dr …" autocomplete="off"></div>
     </div>
-    <label>Titre du compte rendu
-      <input id="titre" type="text" autocomplete="off">
-    </label>
-    <label>Indication / renseignements
-      <textarea id="indication" rows="2"></textarea>
-    </label>
-    <label>Technique d'examen
-      <textarea id="technique" rows="3" placeholder="Ex. : acquisition hélicoïdale sans injection, reconstructions…"></textarea>
-    </label>
-    <label>Résultats
-      <textarea id="resultats" rows="12" placeholder="Une ligne commençant par « - » devient une puce."></textarea>
-    </label>
-    <label>Conclusion
-      <textarea id="conclusion" rows="4"></textarea>
-    </label>
-    <label>Médecin signataire
-      <input id="medecin" type="text" placeholder="Dr …" autocomplete="off">
-    </label>
-    <div class="actions">
-      <span id="enregistre" class="secondaire" aria-live="polite"></span>
-      <button id="btn-ia" type="button" hidden title="L'IA propose des corrections d'orthographe et de grammaire. Seul le texte médical est envoyé, jamais l'identité du patient. Rien n'est changé sans votre accord.">Corriger avec l'IA</button>
-      <button id="btn-enregistrer">Enregistrer</button>
+    <div class="barre-bas">
+      <section id="ia-remarques" class="ia-remarques" aria-live="polite" hidden></section>
+      <div class="rangee">
+        <button id="fautes-total" class="petit" type="button" hidden title="Aller au mot suivant"></button>
+        <button id="btn-ia" class="petit" type="button" hidden title="L'IA propose des corrections d'orthographe et de grammaire, et signale les phrases qui ne vont pas ensemble. Seul le texte médical est envoyé, sans l'identité du patient. Rien n'est changé sans votre accord.">Corriger avec l'IA</button>
+        <span class="espace"></span>
+        <span id="enregistre" class="secondaire" aria-live="polite"></span>
+        <button id="btn-enregistrer" class="petit" title="Ctrl+S. Le texte s'enregistre aussi tout seul.">Enregistrer</button>
+      </div>
+      <div class="rangee valider">
+        <span id="statut" class="pastille">…</span>
+        <span class="espace"></span>
+        <label for="utilisateur">Votre nom</label>
+        <input id="utilisateur" type="text" autocomplete="off" title="Écrit à côté de la validation">
+        <button id="btn-valider" title="Toute modification après validation annule la validation.">Valider</button>
+      </div>
     </div>
-    <fieldset class="valider">
-      <legend>Validation du compte rendu</legend>
-      <label>Votre nom <input id="utilisateur" type="text" autocomplete="off"></label>
-      <button id="btn-valider" class="principal">Valider le compte rendu</button>
-      <p class="secondaire">Toute modification après validation annule la validation.</p>
-    </fieldset>
   </section>
 
-  <section class="apercu">
-    <div class="barre">
-      <strong>Livret</strong>
-      <span id="nb-films" class="secondaire"></span>
-      <span class="espace"></span>
-      <a id="lien-a4" class="bouton" target="_blank">Ouvrir (A4, lecture)</a>
-      <a id="lien-a3" class="bouton" target="_blank">PDF d'impression (A3 livret)</a>
-      <button id="imprimer" class="principal" type="button" title="Envoie le livret A3 directement à la Konica (recto-verso, 600 dpi, centré)">Imprimer le livret</button>
-    </div>
-    <div class="films-livret" id="zone-compo">
-      <div class="barre"><strong>Composition du livret</strong>
-        <span class="secondaire">Pages après la couverture et le compte rendu.</span>
-        <span class="espace"></span>
-        <button type="button" id="compo-annuler" disabled title="Annuler la dernière modification (Ctrl+Z)">↶ Annuler</button>
-        <button type="button" id="compo-page-plus">+ Ajouter une page</button>
-        <button type="button" id="compo-defaut" title="Un film par page, puis les images Myrian par 4">Mise en page par défaut</button>
+  <section class="apercu" aria-label="Livret">
+    <div class="barre-livret">
+      <div class="volets" role="tablist">
+        <button type="button" id="volet-apercu" role="tab" class="actif" aria-selected="true">Aperçu du livret</button>
+        <button type="button" id="volet-images" role="tab" aria-selected="false">Choisir et placer les images</button>
       </div>
-      <p class="aide-compo secondaire">Glissez une image dans une case (ou cliquez l'image puis la case) · glissez d'une case à l'autre pour échanger ·
-        tirez les traits orange entre les cases pour changer leur taille · une image qui n'est dans aucune case n'est pas imprimée.</p>
-      <div id="palette" class="bande-films palette"></div>
-      <div id="pages-compo" class="pages-ajouts"></div>
-      <details id="corbeille" hidden><summary>Corbeille (<span id="nb-corbeille"></span>) : éléments retirés de l'examen, rien n'est effacé</summary>
-        <div id="liste-corbeille" class="bande-films"></div></details>
+      <span class="espace"></span>
+      <a id="lien-a4" class="bouton discret petit" target="_blank" title="Ouvrir le livret page par page"><i data-ic="ouvrir"></i>En grand</a>
+      <a id="lien-a3" class="bouton discret petit" target="_blank" title="Le fichier A3 envoyé à l'imprimante">PDF A3</a>
     </div>
-    <div id="historique" class="historique secondaire"></div>
-    <iframe id="cadre" title="Aperçu du livret"></iframe>
+    <div class="infos-livret secondaire"><span id="nb-films"></span><span id="historique"></span></div>
+
+    <div id="zone-apercu" class="volet">
+      <div id="apercu-vide" class="vide" hidden></div>
+      <iframe id="cadre" title="Aperçu du livret"></iframe>
+    </div>
+
+    <div id="zone-compo" class="volet" hidden>
+      <div class="barre-compo">
+        <div class="barre">
+          <button type="button" class="petit" id="compo-annuler" disabled title="Annuler la dernière modification (Ctrl+Z)"><i data-ic="annuler"></i>Annuler</button>
+          <button type="button" class="petit" id="compo-defaut" title="Un film par page, puis les images Myrian par 4">Mise en page automatique</button>
+          <button type="button" class="petit" id="compo-page-plus"><i data-ic="plus"></i>Ajouter une page</button>
+        </div>
+        <div id="aide-compo" aria-live="polite"></div>
+      </div>
+      <div class="corps-compo">
+        <div class="colonne-images">
+          <h3>Images</h3>
+          <div id="palette" class="palette"></div>
+          <details id="corbeille" hidden><summary title="Rien n'est effacé, vous pouvez les remettre">Retirées (<span id="nb-corbeille"></span>)</summary>
+            <div id="liste-corbeille" class="palette"></div></details>
+        </div>
+        <div id="pages-compo" class="pages-ajouts"></div>
+      </div>
+    </div>
   </section>
 </main>
 
 <dialog id="dialogue-ia" class="dialogue-ia">
   <form method="dialog">
-    <h3>Corrections proposées par l'IA</h3>
-    <p class="secondaire">Supprimé en <del>rouge barré</del>, ajouté en <ins>vert</ins>. Décochez un champ pour le garder tel quel.
-      Chiffres, côtés et négations ne sont jamais modifiés.</p>
+    <h2>Corrections proposées par l'IA</h2>
+    <p class="secondaire">Supprimé en <del>rouge barré</del>, ajouté en <ins>vert</ins>. Décochez une partie pour la garder telle quelle. Relisez toujours avant d'accepter.</p>
+    <p id="ia-a-relire" class="ia-gardee" hidden></p>
     <div id="ia-champs"></div>
-    <div class="ef-ligne bas">
-      <span class="espace"></span>
-      <button value="annuler">Annuler</button>
+    <div class="bas-fenetre">
+      <button value="annuler">Ne rien changer</button>
       <button type="button" id="ia-accepter" class="principal">Appliquer les corrections cochées</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="editeur-film" class="editeur-film">
+<dialog id="editeur-film" class="editeur-film" aria-label="Régler l'image imprimée">
   <form method="dialog" class="ef-grille">
-    <div class="ef-image"><div id="ef-cadre" class="ef-cadre"><img id="ef-img" alt="Aperçu du film"><div id="ef-rect" class="ef-rect" hidden></div></div></div>
+    <div class="ef-image"><div id="ef-cadre" class="ef-cadre"><img id="ef-img" alt="Aperçu de l'image"><div id="ef-rect" class="ef-rect" hidden></div></div></div>
     <div class="ef-outils">
-      <h3>Ajuster la copie imprimée</h3>
-      <p class="secondaire">Réglages globaux uniquement. L'image reçue (scanner ou Myrian) reste intacte.</p>
+      <div><h2>Régler l'image</h2>
+      <p class="secondaire">Seule la copie imprimée change. L'image du scanner ou de Myrian reste intacte.</p></div>
       <label>Luminosité <output id="ef-lum-v"></output><input id="ef-lum" type="range" min="50" max="150" step="1"></label>
       <label>Contraste <output id="ef-con-v"></output><input id="ef-con" type="range" min="50" max="200" step="1"></label>
-      <div class="ef-ligne">Rotation
-        <button type="button" id="ef-gauche" title="Quart de tour à gauche">⟲</button>
-        <button type="button" id="ef-droite" title="Quart de tour à droite">⟳</button></div>
-      <div class="ef-ligne">Recadrage
-        <button type="button" id="ef-recadrer">Tracer un cadre</button>
-        <button type="button" id="ef-sans-cadre">Image entière</button></div>
-      <p id="ef-aide" class="secondaire" hidden>Cliquez-glissez sur l'image pour tracer la zone à garder.</p>
-      <div class="ef-ligne bas">
-        <button type="button" id="ef-reinit">Réinitialiser</button>
-        <span class="espace"></span>
-        <button value="annuler">Annuler</button>
-        <button type="button" id="ef-ok" class="principal">Appliquer</button>
+      <div class="groupe"><strong>Tourner</strong><div class="ef-ligne">
+        <button type="button" class="petit" id="ef-gauche" title="Quart de tour à gauche"><i data-ic="gauche"></i>À gauche</button>
+        <button type="button" class="petit" id="ef-droite" title="Quart de tour à droite"><i data-ic="droite"></i>À droite</button></div></div>
+      <div class="groupe"><strong>Recadrer</strong><div class="ef-ligne">
+        <button type="button" class="petit" id="ef-recadrer">Tracer un cadre</button>
+        <button type="button" class="petit" id="ef-sans-cadre">Image entière</button></div>
+      <p id="ef-aide" class="consigne" hidden>Cliquez et glissez sur l'image pour entourer la zone à garder.</p></div>
+      <div class="ef-bas">
+        <button type="button" class="discret" id="ef-reinit">Remettre comme à l'origine</button>
+        <div class="ef-ligne"><button value="annuler">Annuler</button>
+        <button type="button" id="ef-ok" class="principal">Appliquer</button></div>
       </div>
     </div>
   </form>

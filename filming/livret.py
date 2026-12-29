@@ -221,7 +221,7 @@ def _code_barres(c, valeur, x, y, hauteur=16):
     b.drawOn(c, x, y)
 
 
-def page_compte_rendu(c, ctx, cr, P):
+def page_compte_rendu(c, ctx, cr, P, mise):
     ce = ctx["centre"]
     c.setFillColor(black)
     c.setFont(P["entete"], 13.8)
@@ -260,52 +260,108 @@ def page_compte_rendu(c, ctx, cr, P):
     c.drawString(431, 642, ctx["nip"])
     c.line(28, 630, L - 28, 630)
 
-    # Corps du compte rendu
     y = 600
     c.setFont(P["italique_gras"], 18)
-    for l in simpleSplit(cr.get("titre") or ctx["titre_examen"], P["italique_gras"], 18, L - 72):
+    for l in _titre_cr(ctx, cr, P):
         c.drawCentredString(L / 2, y, l)
         y -= 22
-    y -= 10
+    _ecrire_corps(c, ctx, cr, P, mise, 0)
 
-    def paragraphe(texte, police, retrait=0):
-        """Ecrit le texte a partir de la ligne de base y ; y devient la ligne suivante."""
-        nonlocal y
-        from reportlab.lib.styles import ParagraphStyle
-        from reportlab.platypus import Paragraph
-        style = ParagraphStyle("cr", fontName=police, fontSize=10.9, leading=14)
+
+def page_suite_cr(c, ctx, cr, P, mise, n: int):
+    """Suite d'un compte rendu qui ne tient pas sur une page : le patient est rappele en haut."""
+    c.setFillColor(black)
+    c.setFont(P["gras"], 11)
+    c.drawString(36, 806, " - ".join(x for x in (ctx["nom"], ctx["age"]) if x))
+    c.drawRightString(L - 36, 806, f"NIV : {ctx['niv']}" if ctx["niv"] else "")
+    c.setFont(P["italique_gras"], 10.9)
+    c.drawString(36, 788, " ".join(_titre_cr(ctx, cr, P)) + f" (suite, page {n + 1}/{len(mise[1])})")
+    c.setStrokeColor(BLEU)
+    c.setLineWidth(1)
+    c.line(28, 778, L - 28, 778)
+    _ecrire_corps(c, ctx, cr, P, mise, n)
+
+
+# --- Corps du compte rendu : une page si possible, sinon une suite ---------------------
+
+TAILLES_CR = (10.9, 10.4, 9.9, 9.5)  # du plus grand au plus petit encore confortable a lire
+BAS_CR, HAUT_SUITE = 90, 752
+
+
+def _titre_cr(ctx, cr, P) -> list[str]:
+    return simpleSplit(cr.get("titre") or ctx["titre_examen"], P["italique_gras"], 18, L - 72)
+
+
+def _lignes_cr(cr, P, taille: float) -> list[dict]:
+    """Morceaux du texte, dans l'ordre, avec leur hauteur : titre de partie, paragraphe, espace."""
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph
+    k, out = taille / TAILLES_CR[0], []
+
+    def paragraphe(texte, police):
+        style = ParagraphStyle("cr", fontName=police, fontSize=taille, leading=14 * k)
         for para in texte.strip().splitlines():
             puce = para.lstrip().startswith(("- ", "• ", "–")) or para.strip() in ("-", "•")
             contenu = para.lstrip()[1:].lstrip() if puce else para
-            dx = retrait + (14 if puce else 0)
-            pa = Paragraph(balises(contenu) or "&nbsp;", style)
-            _, h = pa.wrap(L - 72 - dx, 2000)
-            if y - h + 14 < 90:
-                raise ErreurLivret("Compte rendu trop long pour une page : raccourcissez le texte.")
-            if puce:
-                c.setFont(police, 10.9)
-                c.drawString(36 + retrait, y, "•")
-            pa.drawOn(c, 36 + dx, y + 10.9 - h)  # 1re ligne de base = haut - corps
-            y -= h
-
-    def section(titre, texte, gras=False):
-        nonlocal y
-        if not (texte or "").strip():
-            return
-        c.setFont(P["italique_gras"], 10.9)
-        c.drawString(36, y, titre)
-        y -= 18
-        paragraphe(texte, P["gras"] if gras else P["regulier"])
-        y -= 10
+            dx = 14 if puce else 0
+            reste = [Paragraph(balises(contenu) or "&nbsp;", style)]
+            while reste:
+                pa = reste.pop(0)
+                _, h = pa.wrap(L - 72 - dx, 5000)
+                if h > 400 and (coupe := pa.split(L - 72 - dx, 400)) and len(coupe) == 2:
+                    reste = coupe + reste  # paragraphe enorme : il peut continuer sur la page suivante
+                    continue
+                out.append({"type": "texte", "h": h, "pa": pa, "dx": dx, "puce": police if puce else None})
+                puce = False
+        out.append({"type": "espace", "h": 10 * k})
 
     if (cr.get("indication") or "").strip():
         paragraphe(cr["indication"], P["regulier"])
-        y -= 10
-    section("Technique d'examen", cr.get("technique"))
-    section("Résultats", cr.get("resultats"))
-    section("Conclusion", cr.get("conclusion"), gras=True)
+    for titre, cle, police in (("Technique d'examen", "technique", "regulier"), ("Résultats", "resultats", "regulier"),
+                               ("Conclusion", "conclusion", "gras")):
+        if (cr.get(cle) or "").strip():
+            out.append({"type": "titre", "h": 18 * k, "texte": titre})
+            paragraphe(cr[cle], P[police])
+    return out
 
-    if cr.get("medecin"):
+
+def mise_en_page_cr(ctx, cr, P) -> tuple[float, list[list[tuple[float, dict]]]]:
+    """(taille des caracteres, pages [(hauteur sur la page, morceau)]). Le texte est d'abord un peu reduit ;
+    s'il ne tient toujours pas, il garde sa taille normale et continue sur une autre page. Rien n'est coupe."""
+    depart = 600 - 22 * len(_titre_cr(ctx, cr, P)) - 10
+    toutes = {}
+    for taille in TAILLES_CR:
+        pas, y, pages, l = 14 * taille / TAILLES_CR[0], depart, [[]], _lignes_cr(cr, P, taille)
+        for n, x in enumerate(l):
+            besoin = x["h"] + (l[n + 1]["h"] if x["type"] == "titre" else 0)  # un titre ne reste pas seul en bas
+            if x["type"] != "espace" and pages[-1] and y - besoin + pas < BAS_CR:
+                pages.append([])
+                y = HAUT_SUITE
+            if x["type"] != "espace":
+                pages[-1].append((y, x))
+            y -= x["h"]
+        toutes[taille] = pages
+        if len(pages) == 1:
+            return taille, pages
+    return TAILLES_CR[0], toutes[TAILLES_CR[0]]
+
+
+def _ecrire_corps(c, ctx, cr, P, mise, n: int):
+    taille, pages = mise
+    c.setFillColor(black)
+    for y, x in pages[n]:
+        if x["type"] == "titre":
+            c.setFont(P["italique_gras"], taille)
+            c.drawString(36, y, x["texte"])
+            continue
+        if x["puce"]:
+            c.setFont(x["puce"], taille)
+            c.drawString(36, y, "•")
+        x["pa"].drawOn(c, 36 + x["dx"], y + taille - x["h"])  # 1re ligne de base = haut - corps
+    if n < len(pages) - 1:
+        c.setFont(P["italique_gras"], 10)
+        c.drawRightString(L - 36, 66, "Suite du compte rendu à la page suivante")
+    elif cr.get("medecin"):
         c.setFont(P["gras"], 11)
         c.drawRightString(L - 40, 70, cr["medecin"])
 
@@ -418,13 +474,17 @@ def page_dos(c, ctx, P):
 
 # --- Livret ------------------------------------------------------------------------
 
-def pages_livret(images: list[Path]) -> list[tuple]:
+def pages_livret(images: list[Path], pages_cr: int = 1) -> list[tuple]:
     """Plan des pages, complete a un multiple de 4 (blanches avant le dos)."""
-    plan = [("couverture",), ("compte_rendu",)] + [("image", p) for p in images]
+    plan = [("couverture",), ("compte_rendu",)] + [("suite", n) for n in range(1, pages_cr)] + [("image", p) for p in images]
     while (len(plan) + 1) % 4:
         plan.append(("blanche",))
     plan.append(("dos",))
     return plan
+
+
+def nb_pages_cr(base, examen: dict, cr: dict | None, centre: dict) -> int:
+    return len(mise_en_page_cr(contexte(base, examen, centre), cr or {}, _polices())[1])
 
 
 def lecture(base, examen: dict, cr: dict | None, images: list[Path], centre: dict,
@@ -434,7 +494,8 @@ def lecture(base, examen: dict, cr: dict | None, images: list[Path], centre: dic
         raise ErreurLivret("Aucun film ni image ajoutée pour cet examen : le livret n'aurait pas d'images.")
     P = _polices()
     ctx = contexte(base, examen, centre)
-    plan = pages_livret(images)
+    mise = mise_en_page_cr(ctx, cr or {}, P)
+    plan = pages_livret(images, len(mise[1]))
     tampon = io.BytesIO()
     c = canvas.Canvas(tampon, pagesize=A4)
     c.setTitle(f"Livret - {ctx['titre_examen']}")
@@ -443,7 +504,9 @@ def lecture(base, examen: dict, cr: dict | None, images: list[Path], centre: dic
         if page[0] == "couverture":
             page_couverture(c, ctx, P)
         elif page[0] == "compte_rendu":
-            page_compte_rendu(c, ctx, cr or {}, P)
+            page_compte_rendu(c, ctx, cr or {}, P, mise)
+        elif page[0] == "suite":
+            page_suite_cr(c, ctx, cr or {}, P, mise, page[1])
         elif page[0] == "image":
             page_image(c, ctx, page[1], n, total, P)
         elif page[0] == "dos":
@@ -463,6 +526,10 @@ def ordre_imposition(n: int) -> list[tuple[int, int]]:
         faces.append((n - 2 * s, 2 * s + 1))
         faces.append((2 * s + 2, n - 2 * s - 1))
     return faces
+
+
+def nb_pages(pdf: bytes) -> int:
+    return len(PdfReader(io.BytesIO(pdf)).pages)
 
 
 def imposer(pdf_a4: bytes, marge_mm: float = 0.0) -> bytes:

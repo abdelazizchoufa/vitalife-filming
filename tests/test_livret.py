@@ -213,3 +213,56 @@ def test_reglages_globaux():
     assert appliquer_reglages(im, {"recadrage": [0, 0, 0.5, 0.5]}).size == (200, 150)
     assert appliquer_reglages(im, {"luminosite": 1.2}).getpixel((0, 0)) == 120
     assert appliquer_reglages(im, None) is im or appliquer_reglages(im, None).getpixel((0, 0)) == 100
+
+
+# --- Compte rendu long : jamais refuse, jamais coupe ---------------------------------------
+
+def _cr(lignes: int) -> dict:
+    return {"titre": "TDM FICTIVE", "technique": "Technique fictive.", "medecin": "Dr Exemplaire",
+            "resultats": "\n".join(f"- Ligne{n:03d} sans anomalie." for n in range(lignes)), "conclusion": "Conclusion fictive."}
+
+
+def _texte(pdf: bytes) -> list[str]:
+    return [p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages]
+
+
+@pytest.mark.parametrize("lignes,pages,taille", [(10, 1, 10.9), (28, 1, 10.4), (60, 2, 10.9), (150, 4, 10.9)])
+def test_compte_rendu_long(client, lignes, pages, taille):
+    c, base = client
+    e, cr = base.examen("9.9.1"), _cr(lignes)
+    ctx = livret.contexte(base, e, {})
+    assert livret.mise_en_page_cr(ctx, cr, livret._polices())[0] == taille
+    t = _texte(livret.lecture(base, e, cr, [Image.new("L", (90, 120))] * 3, {}, False))
+    assert len(t) % 4 == 0 and livret.nb_pages_cr(base, e, cr, {}) == pages
+    corps = t[1:1 + pages]
+    assert [n for n in range(lignes) if f"Ligne{n:03d}" not in "".join(corps)] == []
+    assert ["Dr Exemplaire" in x for x in corps] == [False] * (pages - 1) + [True]
+    assert ["Suite du compte rendu" in x for x in corps] == [True] * (pages - 1) + [False]
+    assert all("TEST FILMING" in x for x in corps)  # le patient est ecrit sur chaque page
+
+
+def test_titre_de_partie_jamais_seul_en_bas(client):
+    c, base = client
+    ctx = livret.contexte(base, base.examen("9.9.1"), {})
+    for n in range(20, 70):
+        for page in livret.mise_en_page_cr(ctx, _cr(n), livret._polices())[1]:
+            assert page[-1][1]["type"] != "titre" and all(y - x["h"] + 14 >= livret.BAS_CR - 1 for y, x in page)
+
+
+def test_un_seul_paragraphe_enorme(client):
+    c, base = client
+    e = base.examen("9.9.1")
+    cr = {"titre": "TDM", "resultats": " ".join(f"Mot{n:04d}" for n in range(1500))}
+    corps = "".join(_texte(livret.lecture(base, e, cr, [Image.new("L", (90, 120))], {}, False)))
+    assert [n for n in range(1500) if f"Mot{n:04d}" not in corps] == []
+
+
+def test_plan_compte_les_pages_du_compte_rendu(client):
+    c, base = client
+    base.cx.execute("DELETE FROM etat WHERE cle='composition:9.9.1'")
+    r = c.get("/api/examens/9.9.1/livret/plan").json()
+    assert r.get("pages_cr") == 1, r
+    base.ecrire_compte_rendu("9.9.1", _cr(60), None)
+    p = c.get("/api/examens/9.9.1/livret/plan").json()
+    r = c.get("/api/examens/9.9.1/livret.pdf?mode=lecture")
+    assert (p["pages_cr"], p["pages"], r.status_code, len(_texte(r.content))) == (2, 8, 200, 8)

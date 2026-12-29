@@ -46,6 +46,8 @@ mots_actes = ["Scanner", "TDM", "Angioscanner"]
 periode_s = 120
 
 [scanner]
+# Marque ecrite dans la technique des comptes rendus : une autre marque est signalee par « Corriger avec l'IA ».
+nom = "MINFOUND"
 # Si l'AET est renseigne, seules les images venant de cet AET sont acceptees.
 aet = "A_RELEVER"
 ip = "192.168.1.213"
@@ -78,7 +80,16 @@ hote = "127.0.0.1"
 
 [imprimante]
 file_windows = "Konica LIVRET A3"
+# Adresse de la Konica : le livret lui est envoye directement, plie et agrafe au centre.
+ip = "192.168.1.240"
+# "livret" = plie et agrafe ; "aucune" = feuilles a plat, par la file Windows ci-dessus.
+finition = "livret"
 
 [pc_manip]
 ip = "A_RELEVER"
 disque_libre_go = "A_RELEVER"
+
+[ia]
+# Bouton « Corriger avec l'IA » : claude-haiku-5-5 (rapide, tres peu cher) ou claude-opus-5-5 (plus fin).
+# La cle API ne va PAS ici mais dans config/secret.toml : [anthropic] cle_api = "..."
+modele = "claude-haiku-5-5"

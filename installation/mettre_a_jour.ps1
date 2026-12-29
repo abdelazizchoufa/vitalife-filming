@@ -26,14 +26,15 @@ try { Start-Transcript -Path "$Cible\runtime\mise_a_jour.log" -Append | Out-Null
 
 # Module de correction par IA (facultatif) : installe s'il manque et si Internet est la.
 # Un echec ne bloque jamais la mise a jour : seul le bouton « Corriger avec l'IA » reste absent.
-& $py -c "import anthropic" 2>$null
+# « Continue » : avec PowerShell 5.1, un simple message d'erreur de python arreterait toute la mise a jour.
+$ErrorActionPreference = "Continue"
+& $py -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('anthropic') else 1)"
 if ($LASTEXITCODE) {
     Write-Host "Installation du module de correction par IA (Internet)..."
-    try {
-        & $py -m pip install --quiet --disable-pip-version-check anthropic 2>&1 | Out-Host
-        if ($LASTEXITCODE) { Write-Host "Module IA non installe (pas d'Internet ou pip absent) : le reste fonctionne." -ForegroundColor Yellow }
-    } catch { Write-Host "Module IA non installe : le reste fonctionne." -ForegroundColor Yellow }
+    & $py -m pip install --quiet --disable-pip-version-check --retries 1 --timeout 15 anthropic
+    if ($LASTEXITCODE) { Write-Host "Module IA non installe (pas d'Internet ou pip absent) : le reste fonctionne." -ForegroundColor Yellow }
 }
+$ErrorActionPreference = "Stop"
 
 function Lancer-Maj { & $py $maj @args | Out-Host; return ($LASTEXITCODE -eq 0) }
 function Lire-Config($expr) {

@@ -32,6 +32,7 @@ class Config:
     orthanc_mot_de_passe: str
     scanner_aet: str | None
     scanner_ip: str | None
+    scanner_nom: str | None
     alerte_go: float
     refus_go: float
     champ_nip: str
@@ -40,6 +41,8 @@ class Config:
     port_web: int
     hote: str
     imprimante: str
+    imprimante_ip: str | None
+    finition: str
     dossier_runtime: Path
     base_sqlite: Path
     bmvie_identifiants: Path | None = None
@@ -51,6 +54,7 @@ class Config:
     a_relever: list[str] = field(default_factory=list)
     # Correction des comptes rendus par IA (Claude) : cle API dans config/secret.toml, [anthropic] cle_api.
     cle_ia: str | None = None
+    modele_ia: str | None = None
 
     @property
     def url_orthanc(self) -> str:
@@ -115,6 +119,7 @@ def charger(fichier: Path | None = None, surcharges: dict | None = None) -> Conf
         orthanc_mot_de_passe=_secret(secret),
         scanner_aet=_valeur(d["scanner"].get("aet")),
         scanner_ip=_valeur(d["scanner"].get("ip")),
+        scanner_nom=_valeur(d["scanner"].get("nom")),
         alerte_go=float(d["disque"]["alerte_go"]),
         refus_go=float(d["disque"]["refus_go"]),
         champ_nip=d["identifiants"]["champ_nip"],
@@ -123,6 +128,8 @@ def charger(fichier: Path | None = None, surcharges: dict | None = None) -> Conf
         port_web=int(d["application"]["port_web"]),
         hote=d["application"]["hote"],
         imprimante=d["imprimante"]["file_windows"],
+        imprimante_ip=_valeur(d["imprimante"].get("ip")),
+        finition=str(d["imprimante"].get("finition", "aucune")).strip().lower(),
         dossier_runtime=runtime,
         base_sqlite=chemin(d.get("runtime", {}).get("base", "data/filming.sqlite")),
         bmvie_identifiants=(chemin(d["bmvie"]["fichier_identifiants"])
@@ -133,4 +140,5 @@ def charger(fichier: Path | None = None, surcharges: dict | None = None) -> Conf
         myrian_aet=_valeur(d.get("myrian", {}).get("aet")),
         a_relever=a_relever,
         cle_ia=_cle_ia(secret),
+        modele_ia=_valeur(d.get("ia", {}).get("modele")),
     )

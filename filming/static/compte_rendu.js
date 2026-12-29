@@ -7,30 +7,46 @@ let cr = null;
 let modifie = false;
 let minuterie = null;
 
+// Alertes durables (identite, aucun film) : elles restent affichees meme apres un enregistrement.
+let alerteFixe = "";
 function message(texte, rouge) {
-  const b = $("bandeau");
-  b.hidden = !texte;
-  b.className = "bandeau " + (rouge ? "rouge" : "orange");
-  b.textContent = texte || "";
+  if (texte && !rouge) { toastLivret(texte); return; }  // simple information : message qui s'efface seul
+  const b = $("bandeau"), t = texte || alerteFixe;
+  b.hidden = !t;
+  b.className = "bandeau rouge";
+  b.innerHTML = t ? `${ic("alerte")}<span>${echapper(t)}</span>` : "";
+}
+
+// Parcours du dossier : la meme ligne d'etapes que sur l'accueil.
+const suivi = { films: null, imprime: null };
+function afficherParcours() {
+  const ecrit = cr && ((cr.resultats || "").trim() || (cr.conclusion || "").trim());
+  $("parcours").innerHTML = [
+    suivi.films == null ? "" : suivi.films ? etape("ok", pl(suivi.films, "film")) : etape("attente", "Pas de film"),
+    ecrit ? etape("ok", "Écrit") : etape("attente", "À écrire"),
+    ecrit && !(cr.medecin || "").trim() ? etape("alerte", "Sans signature") : "",
+    cr && cr.statut === "valide" ? etape("ok", "Validé") : etape(ecrit ? "a-faire" : "attente", "À valider"),
+    suivi.imprime == null ? "" : suivi.imprime ? etape("ok", "Imprimé") : etape("attente", "Pas imprimé")].join("");
 }
 
 function afficherSource() {
   const s = $("source");
   if (cr && cr.source === "bmvie") {
-    s.textContent = `Compte rendu récupéré de BMVie le ${new Date(cr.importe_le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
+    s.textContent = `Repris de BMVie le ${new Date(cr.importe_le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
     s.className = "ok";
   } else if (cr && cr.version) {
-    s.textContent = "Compte rendu saisi dans l'application.";
+    s.textContent = "Écrit dans Filming.";
     s.className = "";
   } else {
-    s.textContent = "Pas encore de compte rendu dans BMVie : il apparaîtra ici automatiquement dès qu'il sera tapé.";
+    s.textContent = "Le compte rendu apparaîtra ici dès qu'il sera tapé dans BMVie.";
     s.className = "secondaire";
   }
 }
 
 async function importerBmvie() {
   if (modifie && !(await enregistrer())) return;
-  if (cr && cr.version && !confirm("Remplacer le texte actuel par le compte rendu de BMVie ?")) return;
+  if (cr && cr.version && !(await demander({ titre: "Remplacer le texte ?", oui: "Remplacer",
+    html: "<div>Le texte écrit ici sera remplacé par le compte rendu de BMVie. BMVie ne change pas.</div>" }))) return;
   $("importer").disabled = true;
   try {
     const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/compte-rendu/bmvie`, {
@@ -61,23 +77,43 @@ setInterval(async () => {
 }, 30000);
 
 function afficherStatut() {
+  afficherParcours();
   const s = $("statut");
   if (cr && cr.statut === "valide") {
-    s.textContent = `Validé par ${cr.valide_par}`;
+    s.innerHTML = `${ic("coche")}Validé par ${echapper(cr.valide_par || "")}`;
     s.className = "pastille valide";
   } else {
-    s.textContent = "Brouillon - non validé";
+    s.innerHTML = `${ic("faire")}Pas encore validé`;
     s.className = "pastille brouillon";
   }
 }
 
-function rafraichirApercu() {
+// L'apercu n'est recharge que s'il est visible ; apres une correction du texte, il s'ouvre a la page du compte rendu.
+let apercuPerime = false, pageApercu = 1;
+async function rafraichirApercu(page) {
+  if (page) pageApercu = page;
   const base = `/api/examens/${encodeURIComponent(uid)}/livret.pdf`;
   const t = Date.now();
-  $("cadre").src = `${base}?mode=lecture&t=${t}#view=FitH`;
   $("lien-a4").href = `${base}?mode=lecture&t=${t}`;
   $("lien-a3").href = `${base}?mode=impression&t=${t}`;
+  const possible = await afficherPlan();
+  if ($("zone-apercu").hidden) { apercuPerime = true; return; }
+  apercuPerime = false;
+  if (possible) $("cadre").src = `${base}?mode=lecture&t=${t}#toolbar=0&navpanes=0&page=${pageApercu}&view=FitH`;
 }
+
+function montrerVolet(images) {
+  $("zone-apercu").hidden = images;
+  $("zone-compo").hidden = !images;
+  for (const [id, actif] of [["volet-apercu", !images], ["volet-images", images]]) {
+    $(id).classList.toggle("actif", actif);
+    $(id).setAttribute("aria-selected", actif);
+  }
+  if (!images && apercuPerime) rafraichirApercu();
+}
+$("volet-apercu").addEventListener("click", () => montrerVolet(false));
+$("volet-images").addEventListener("click", () => montrerVolet(true));
+$("apercu-vide").addEventListener("click", (ev) => { if (ev.target.closest("button")) montrerVolet(true); });
 
 async function charger() {
   if (!uid) { message("Aucun examen indiqué.", true); return; }
@@ -90,18 +126,17 @@ async function charger() {
   $("patient").textContent = (e.patient_nom || "Sans nom").replace(/\^/g, " ");
   $("examen").textContent = e.type_examen || e.description || "";
   if ((e.ris_motif || "").includes("vérifier")) {
-    message(`Identité à vérifier avant impression : ${e.ris_motif}. Comparez la date de naissance du scanner et celle de BMVie.`, true);
+    alerteFixe = `Identité à vérifier avant d'imprimer : ${e.ris_motif}. Comparez la date de naissance du scanner et celle de BMVie.`;
+    message("");
   }
   cr = c;
   for (const k of champs) $(k).value = cr[k] || "";
   $("utilisateur").value = localStorage.getItem("filming.utilisateur") || "";
   const n = films.filter((f) => uid.startsWith("ris:") ? (f.ris_id === uid.slice(4) && !f.study_uid) : f.study_uid === uid).length;
-  $("nb-films").textContent = `${n} film(s) du scanner`;
-  if (!n) message("Aucun film du scanner n'est rattaché à cet examen : le livret ne peut pas être produit.", true);
+  suivi.films = n;
   afficherStatut();
   afficherSource();
   rafraichirApercu();
-  afficherPlan();
   chargerCompo();
   afficherHistorique();
   for (const k of champs) verifier(k);
@@ -122,14 +157,14 @@ async function enregistrer() {
   $("enregistre").textContent = "Enregistré à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   message("");
   afficherStatut();
-  rafraichirApercu();
+  rafraichirApercu(2);
   return true;
 }
 
 for (const k of champs) {
   $(k).addEventListener("input", () => {
     modifie = true;
-    $("enregistre").textContent = "Modifications non enregistrées…";
+    $("enregistre").textContent = "Modifié…";
     clearTimeout(minuterie);
     minuterie = setTimeout(enregistrer, 2500);  // enregistrement automatique
   });
@@ -139,7 +174,7 @@ $("utilisateur").addEventListener("change", () => localStorage.setItem("filming.
 
 $("btn-valider").onclick = async () => {
   const nom = $("utilisateur").value.trim();
-  if (!nom) { message("Indiquez votre nom pour valider.", true); $("utilisateur").focus(); return; }
+  if (!nom) { toastLivret("Écrivez votre nom avant de valider.", true); $("utilisateur").focus(); return; }
   localStorage.setItem("filming.utilisateur", nom);
   if (!(await enregistrer())) return;
   const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/compte-rendu/valider`, {
@@ -149,6 +184,7 @@ $("btn-valider").onclick = async () => {
   if (!r.ok) { message((await r.json()).detail || "Validation impossible.", true); return; }
   cr = await r.json();
   message("");
+  toastLivret("Compte rendu validé.");
   afficherStatut();
   rafraichirApercu();
 };
@@ -202,24 +238,59 @@ function dessiner(id, liste) {
   const tout = z.dataset.tout === "1";
   const cur = champ === document.activeElement ? champ.selectionStart : -1;
   const resume = liste.length
-    ? `<button type="button" class="resume" data-tout="${id}">${liste.length} à corriger ${tout ? "▴" : "▾"}</button>` : "";
+    ? `<button type="button" class="resume" data-tout="${id}" aria-expanded="${tout}">${pl(liste.length, "mot")} à vérifier ${tout ? "▴" : "▾"}</button>` : "";
   z.innerHTML = resume + liste.map((f, i) => `<div class="faute ${f.type} ${tout || (cur >= f.debut && cur <= f.fin) ? "" : "cachee"}">
       <span class="mot">${echapper(f.mot)}</span>
-      ${f.suggestions.length ? "→ " + f.suggestions.map((s, j) => `<button class="sugg" data-champ="${id}" data-i="${i}" data-s="${j}">${echapper(s)}</button>`).join("") : `<span class="secondaire">aucune suggestion</span>`}
-      <button class="discret" data-champ="${id}" data-i="${i}" data-action="ignorer">Ignorer</button>
-      ${f.type === "orthographe" ? `<button class="discret" data-champ="${id}" data-i="${i}" data-action="ajouter" title="Le mot est correct : l'ajouter au dictionnaire médical">Ajouter au dictionnaire</button>` : ""}
+      ${f.suggestions.map((s, j) => (j < 6 && proche(f.mot, s) ? `<button type="button" class="sugg" title="Remplacer par « ${echapper(s)} »" data-champ="${id}" data-i="${i}" data-s="${j}">${echapper(s)}</button>` : "")).filter(Boolean).slice(0, 3).join("") || `<span class="secondaire">Pas de proposition sûre</span>`}
+      <span class="espace"></span>
+      ${f.type === "orthographe" ? `<button type="button" class="discret" data-champ="${id}" data-i="${i}" data-action="ajouter" title="Le mot est juste : il ne sera plus jamais signalé">Mot correct</button>` : ""}
+      <button type="button" class="discret" data-champ="${id}" data-i="${i}" data-action="ignorer" title="Ne plus le signaler pour le moment">Ignorer</button>
       ${f.type === "grammaire" ? `<span class="msg">${echapper(f.message)}</span>` : ""}
     </div>`).join("");
 }
 
+// Une proposition trop differente du mot tape (« médio-carpiens » -> « médiocraties ») n'est pas montree.
+function proche(a, b) {
+  const n = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const x = n(a), y = n(b);
+  let l = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const m = [i];
+    for (let j = 1; j <= y.length; j++) m[j] = Math.min(m[j - 1] + 1, l[j] + 1, l[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    l = m;
+  }
+  return l[y.length] <= Math.max(1, Math.floor(Math.max(x.length, y.length) * 0.34));
+}
+
+// Total des mots a verifier ; chaque clic amene au suivant.
+let positionFaute = -1;
+function toutesFautes() { return champs.flatMap((k) => (fautes[k] || []).map((f) => ({ k, f }))); }
+function compterFautes() {
+  const n = toutesFautes().length;
+  $("fautes-total").hidden = !n;
+  $("fautes-total").textContent = `${pl(n, "mot")} à vérifier ›`;
+}
+$("fautes-total").addEventListener("click", () => {
+  const l = toutesFautes();
+  if (!l.length) return;
+  positionFaute = (positionFaute + 1) % l.length;
+  const { k, f } = l[positionFaute];
+  $(k).focus({ preventScroll: true });
+  $(k).setSelectionRange(f.debut, f.fin);
+  dessiner(k, fautes[k]);
+  const vue = $("fautes-" + k).querySelector(".faute:not(.cachee)") || $(k);
+  vue.scrollIntoView({ block: "center" });
+});
+
 async function verifier(id) {
   const texte = $(id).value;
-  if (!texte.trim()) { fautes[id] = []; dessiner(id, []); return; }
+  if (!texte.trim()) { fautes[id] = []; dessiner(id, []); compterFautes(); return; }
   try {
     const r = await fetch("/api/corriger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texte }) });
     if (!r.ok || $(id).value !== texte) return;  // le texte a change entre-temps
     fautes[id] = (await r.json()).filter((f) => !ignores.has(f.mot.toLowerCase()));
     dessiner(id, fautes[id]);
+    compterFautes();
   } catch (e) { /* correcteur indisponible : la saisie reste possible */ }
 }
 
@@ -243,7 +314,8 @@ document.addEventListener("click", async (ev) => {
   } else if (b.dataset.action === "ajouter") {
     const r = await fetch("/api/lexique", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mot: f.mot, categorie: "inv", utilisateur: $("utilisateur").value.trim() }) });
-    if (!r.ok) { message((await r.json()).detail || "Ajout impossible.", true); return; }
+    if (!r.ok) { toastLivret((await r.json()).detail || "Ajout impossible.", true); return; }
+    toastLivret(`« ${f.mot} » est retenu comme mot correct.`);
   } else if (champ.value.slice(f.debut, f.fin) === f.mot) {
     const sugg = f.suggestions[+b.dataset.s];
     champ.value = champ.value.slice(0, f.debut) + sugg + champ.value.slice(f.fin);
@@ -292,13 +364,28 @@ function majuscules(champ) {
 }
 function optionsPhrases() {
   return `<option value="">Phrases types…</option>` + phrases.map((p, i) => `<option value="${i}">${echapper(p.length > 70 ? p.slice(0, 70) + "…" : p)}</option>`).join("")
-    + `<option value="+">＋ Enregistrer la sélection comme phrase type</option>`
-    + (phrases.length ? `<option value="-">✕ Supprimer une phrase type…</option>` : "");
+    + `<option value="+">＋ Garder le texte sélectionné comme phrase type</option>`
+    + (phrases.length ? `<option value="-">Gérer les phrases types…</option>` : "");
 }
 async function sauverPhrases() {
   const r = await fetch("/api/phrases", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(phrases) });
   if (r.ok) phrases = await r.json();
   document.querySelectorAll("select[data-phrases]").forEach((s) => { s.innerHTML = optionsPhrases(); });
+}
+async function gererPhrases() {
+  const d = demander({ titre: "Phrases types", oui: "Fermer", non: "Annuler", html: `<div class="liste-phrases"></div>` });
+  const zone = document.querySelector(".demande:last-of-type .liste-phrases");
+  zone.closest("dialog").querySelector("[data-non]").hidden = true;
+  const dessin = () => { zone.innerHTML = phrases.map((p, i) => `<div><span>${echapper(p)}</span><button type="button" class="petit danger" data-suppr-phrase="${i}">Supprimer</button></div>`).join("") || `<p class="vide">Aucune phrase type.</p>`; };
+  dessin();
+  zone.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-suppr-phrase]");
+    if (!b) return;
+    phrases.splice(+b.dataset.supprPhrase, 1);
+    await sauverPhrases();
+    dessin();
+  });
+  await d;
 }
 for (const id of ["indication", "technique", "resultats", "conclusion"]) {
   const champ = $(id);
@@ -307,10 +394,8 @@ for (const id of ["indication", "technique", "resultats", "conclusion"]) {
   barre.innerHTML = `<button type="button" class="g" data-f="gras" title="Gras (Ctrl+B)">G</button>
     <button type="button" class="i" data-f="italique" title="Italique (Ctrl+I)">I</button>
     <button type="button" class="s" data-f="souligne" title="Souligné (Ctrl+U)">S</button>
-    <span class="sep"></span>
-    <button type="button" data-f="puces" title="Liste à puces">• Liste</button>
+    <button type="button" data-f="puces" title="Liste à puces" aria-label="Liste à puces">•–</button>
     <button type="button" data-f="maj" title="MAJUSCULES / minuscules sur la sélection">Aa</button>
-    <span class="sep"></span>
     <select data-phrases title="Insérer une phrase type">${optionsPhrases()}</select>`;
   champ.closest(".zone-corr").before(barre);
   barre.addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });  // garde la sélection
@@ -324,12 +409,10 @@ for (const id of ["indication", "technique", "resultats", "conclusion"]) {
     const v = e.target.value; e.target.value = "";
     if (v === "+") {
       const sel = champ.value.slice(champ.selectionStart, champ.selectionEnd).trim();
-      if (!sel) { message("Sélectionnez d'abord le texte à enregistrer comme phrase type.", true); return; }
+      if (!sel) { toastLivret("Sélectionnez d'abord le texte à garder.", true); return; }
       phrases.push(sel); await sauverPhrases(); message("Phrase type enregistrée.");
     } else if (v === "-") {
-      const n = prompt("Numéro de la phrase à supprimer :\n" + phrases.map((p, i) => `${i + 1}. ${p.slice(0, 60)}`).join("\n"));
-      const i = parseInt(n, 10) - 1;
-      if (i >= 0 && i < phrases.length) { phrases.splice(i, 1); await sauverPhrases(); }
+      await gererPhrases();
     } else if (v !== "") {
       inserer(champ, phrases[+v]);
     }
@@ -349,14 +432,30 @@ $("imprimer").addEventListener("click", async () => {
   imprimerLivret(uid, $("imprimer"));
 });
 
+let pagesCR = 1;  // un compte rendu long continue sur une 2e page : les images commencent alors page 4
 async function afficherPlan() {
   const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/livret/plan`).catch(() => null);
-  if (r && r.ok) $("nb-films").textContent = planEnTexte(await r.json());
+  const ok = !!(r && r.ok);
+  const plan = ok ? await r.json() : null;
+  $("nb-films").textContent = ok ? planEnTexte(plan) : "";
+  if (ok && plan.pages_cr !== pagesCR) { pagesCR = plan.pages_cr; if (compo.pages.length) dessinerCompo(); }
+  $("imprimer").disabled = !ok;
+  $("cadre").hidden = !ok;
+  $("apercu-vide").hidden = ok;
+  for (const l of ["lien-a4", "lien-a3"]) $(l).hidden = !ok;
+  if (!ok) {
+    const n = elements().length;
+    $("apercu-vide").innerHTML = !r ? "L'application ne répond pas." : n
+      ? `Aucune image n'est placée dans le livret.<br><button type="button" class="bouton principal">Placer les images</button>`
+      : `Aucune image pour cet examen.<br><span class="secondaire">Le livret apparaîtra ici dès que le scanner enverra les films. S'ils sont déjà arrivés, regardez dans « À classer » sur l'accueil.</span>`;
+  }
+  return ok;
 }
 
 // --- Composition du livret : films du scanner et images Myrian, pages libres ----------
 const NOMS_FENETRES = { auto: "Auto (Myrian)", molles: "Parties molles", poumon: "Poumon", os: "Os", cerveau: "Cerveau", foie: "Foie" };
 let compo = { pages: [], presets: {}, page: [1746, 2400], fenetres: [], films: [], ajouts: [], corbeille: [] };
+let caseActive = null;       // case cliquee, dont les outils sont affiches en haut
 let choisie = null;          // image cliquee dans la palette, en attente d'une case
 const annulations = [];      // etats precedents des pages (bouton Annuler)
 
@@ -388,12 +487,13 @@ async function chargerCompo() {
   compo = await r.json();
   numeroter();
   dessinerCompo();
+  if (!$("apercu-vide").hidden) afficherPlan();
 }
 
 let minuterieApercu = null;
 function apercuPlusTard() {
   clearTimeout(minuterieApercu);
-  minuterieApercu = setTimeout(() => { rafraichirApercu(); afficherPlan(); }, 700);
+  minuterieApercu = setTimeout(() => rafraichirApercu(1), 700);
 }
 
 async function enregistrerCompo(avant) {
@@ -431,22 +531,29 @@ function presetDe(pg) {
 }
 
 function dessinerCompo() {
-  // Numero imprime : 3 pour la 1re page remplie (apres couverture et compte rendu) ; les pages vides ne sont pas imprimees.
+  // Numero imprime : la 1re page remplie suit la couverture et le compte rendu ; les pages vides ne sont pas imprimees.
   const numPage = [];
-  let np = 3;
+  let np = 2 + pagesCR;
   compo.pages.forEach((pg, i) => { numPage[i] = casesDe(pg).some((c) => c.ref) ? np++ : null; });
   const pagesDe = {};
   compo.pages.forEach((pg, i) => casesDe(pg).forEach((c) => { if (c.ref) (pagesDe[c.ref] = pagesDe[c.ref] || new Set()).add(numPage[i]); }));
+  const pa = caseActive && compo.pages[caseActive.i];
+  if (!pa || !pa.lignes[caseActive.l] || !pa.lignes[caseActive.l].cases[caseActive.c]) caseActive = null;
+  $("zone-compo").classList.toggle("attend-case", !!choisie);
+  $("aide-compo").classList.toggle("actif", !!choisie);
+  $("aide-compo").innerHTML = choisie ? `<span>${nomElement(element(choisie))} : cliquez maintenant la case où mettre cette image (Échap pour annuler).</span>`
+    : caseActive ? outilsCase(compo.pages[caseActive.i], caseActive, numPage[caseActive.i])
+    : "<span>Glissez une image dans une page. Cliquez une case pour voir ses outils.</span>";
   // Palette : tout ce que l'examen contient
   $("palette").innerHTML = elements().map((e) => {
-    const ou = pagesDe[e.ref] ? "page " + [...pagesDe[e.ref]].join(", ") : "non imprimé";
+    const ou = pagesDe[e.ref] ? "Page " + [...pagesDe[e.ref]].join(", ") : "Pas dans le livret";
     return `<div class="vf ${pagesDe[e.ref] ? "" : "exclu"} ${choisie === e.ref ? "choisie" : ""}">
-      <img src="${srcVignette(e)}" alt="" draggable="true" data-ref="${e.ref}" title="Glisser vers une case, ou cliquer puis cliquer une case">
-      <span class="num">${nomElement(e)}${e.reglages ? " ✓" : ""}</span><span class="ou">${ou}</span>
+      <img src="${srcVignette(e)}" alt="${nomElement(e)}" draggable="true" tabindex="0" role="button" data-ref="${e.ref}" title="Glisser vers une case, ou cliquer puis cliquer une case">
+      <span class="num">${nomElement(e)}${e.reglages ? " · réglé" : ""}</span><span class="ou">${ou}</span>
       ${e.ref.startsWith("a:") ? `<select data-fenetre="${e.ref}" title="Fenêtre (images en niveaux de gris seulement)">${compo.fenetres.map((f) =>
         `<option value="${f}" ${f === e.fenetre ? "selected" : ""}>${NOMS_FENETRES[f] || f}</option>`).join("")}</select>` : ""}
-      <div class="cmd"><button type="button" data-ajuster="${e.ref}" title="Luminosité, contraste, rotation, recadrage">Ajuster</button>
-        <button type="button" data-corbeille="${e.ref}" title="Mettre à la corbeille (restaurable)">🗑</button></div>
+      <div class="cmd"><button type="button" data-ajuster="${e.ref}" title="Luminosité, contraste, rotation, recadrage">Régler</button>
+        <button type="button" data-corbeille="${e.ref}" title="Retirer de cet examen (on peut la remettre)" aria-label="Retirer ${nomElement(e)}">${ic("corbeille")}</button></div>
     </div>`;
   }).join("") || `<span class="secondaire">Aucun film ni image Myrian pour cet examen.</span>`;
 
@@ -457,16 +564,9 @@ function dessinerCompo() {
       let x = 0;
       l.cases.forEach((c, ci) => {
         const e = c.ref ? element(c.ref) : null;
-        html += `<div class="case ${c.ref ? "" : "vide"} ${c.mode === "remplir" ? "remplir" : ""}" data-page="${i}" data-l="${li}" data-c="${ci}"
+        html += `<div class="case ${c.ref ? "" : "vide"} ${c.mode === "remplir" ? "remplir" : ""} ${caseActive && caseActive.i === i && caseActive.l === li && caseActive.c === ci ? "active" : ""}" tabindex="0" data-page="${i}" data-l="${li}" data-c="${ci}"
             style="left:${x * 100}%;top:${y * 100}%;width:${c.w * 100}%;height:${l.h * 100}%">
-          ${c.ref ? `<img src="${srcVignette(e)}" alt="" draggable="true" data-de="${i},${li},${ci}" title="${nomElement(e)}">` : `<span>vide</span>`}
-          <div class="outils-case">
-            ${c.ref ? `<button type="button" data-act="mode" title="${c.mode === "remplir" ? "Image entière" : "Remplir la case (zoom)"}">${c.mode === "remplir" ? "⊡" : "⤢"}</button>
-              <button type="button" data-act="vider" title="Retirer l'image de la case">×</button>` : ""}
-            <button type="button" data-act="col" title="Ajouter une case à droite">⇥</button>
-            <button type="button" data-act="ligne" title="Ajouter une ligne en dessous">⤓</button>
-            ${casesDe(pg).length > 1 ? `<button type="button" data-act="suppr" title="Supprimer cette case">⌫</button>` : ""}
-          </div>
+          ${c.ref ? `<img src="${srcVignette(e)}" alt="${nomElement(e)}" draggable="true" data-de="${i},${li},${ci}" title="${nomElement(e)} : cliquez pour voir les outils">` : `<span>Case vide</span>`}
         </div>`;
         if (ci > 0) html += `<div class="sep sep-v" data-page="${i}" data-l="${li}" data-c="${ci}" style="left:${x * 100}%;top:${y * 100}%;height:${l.h * 100}%" title="Tirer pour changer la largeur"></div>`;
         x += c.w;
@@ -476,18 +576,18 @@ function dessinerCompo() {
     });
     const pr = presetDe(pg);
     return `<div class="page-aj ${numPage[i] ? "" : "page-vide"}">
-      <div class="entete-page">${numPage[i] ? `Page ${numPage[i]}` : "Page vide : non imprimée"}
-        <select data-preset="${i}"><option value="" ${pr ? "" : "selected"} disabled>Découpage personnalisé</option>${Object.entries(compo.presets).map(([k, v]) =>
+      <div class="entete-page">${numPage[i] ? `Page ${numPage[i]}` : "Page vide, pas imprimée"}
+        <select data-preset="${i}" aria-label="Découpage de la page"><option value="" ${pr ? "" : "selected"} disabled>Découpage personnalisé</option>${Object.entries(compo.presets).map(([k, v]) =>
           `<option value="${k}" ${k === pr ? "selected" : ""}>${v.libelle}</option>`).join("")}</select></div>
       <div class="feuille" style="aspect-ratio:${PL}/${PH}">${html}</div>
       <div class="cmd">
-        <button type="button" data-dep-page="${i}" data-sens="-1" ${i === 0 ? "disabled" : ""} title="Page avant">◀</button>
+        <button type="button" data-dep-page="${i}" data-sens="-1" ${i === 0 ? "disabled" : ""} title="Mettre cette page avant la précédente" aria-label="Avancer la page">${ic("retour")}</button>
         <button type="button" data-dup-page="${i}" title="Dupliquer la page">Dupliquer</button>
-        <button type="button" data-suppr-page="${i}" title="Supprimer la page (les images restent dans la palette)">Supprimer</button>
-        <button type="button" data-dep-page="${i}" data-sens="1" ${i === n - 1 ? "disabled" : ""} title="Page après">▶</button>
+        <button type="button" data-suppr-page="${i}" title="Supprimer la page (les images restent dans la colonne de gauche)">Supprimer</button>
+        <button type="button" data-dep-page="${i}" data-sens="1" ${i === n - 1 ? "disabled" : ""} title="Mettre cette page après la suivante" aria-label="Reculer la page">${ic("suite")}</button>
       </div>
     </div>`;
-  }).join("") || `<span class="secondaire">Aucune page d'images : cliquez « + Ajouter une page ».</span>`;
+  }).join("") || `<span class="secondaire">Aucune page d'images : cliquez « Ajouter une page ».</span>`;
 
   $("corbeille").hidden = !compo.corbeille.length;
   $("nb-corbeille").textContent = compo.corbeille.length;
@@ -495,13 +595,24 @@ function dessinerCompo() {
       <img src="${srcVignette(e)}" alt="">
       <span class="num">${e.ref.startsWith("f:") ? "Film" : "Myrian"}</span>
       <span class="ou">retiré le ${new Date(e.corbeille).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}${e.corbeille_par ? " par " + echapper(e.corbeille_par) : ""}</span>
-      <button type="button" data-restaurer="${e.ref}">Restaurer</button></div>`).join("");
+      <button type="button" data-restaurer="${e.ref}">Remettre</button></div>`).join("");
   $("compo-annuler").disabled = !annulations.length;
 }
 
 // --- Actions -----------------------------------------------------------------------
+// Outils de la case cliquee, avec des mots plutot que des symboles.
+function outilsCase(pg, p, num) {
+  const l = pg.lignes[p.l], c = l.cases[p.c], e = c.ref ? element(c.ref) : null;
+  const b = (act, icone, mot, aide) => `<button type="button" data-act="${act}" title="${aide}">${ic(icone)}${mot}</button>`;
+  return `<div class="outils-case" data-page="${p.i}" data-l="${p.l}" data-c="${p.c}"><strong>${e ? nomElement(e) : "Case vide"}${num ? `, page ${num}` : ""}</strong>
+    ${e ? `<button type="button" data-ajuster="${c.ref}" title="Luminosité, contraste, rotation, recadrage">${ic("reglage")}Régler</button>`
+      + (c.mode === "remplir" ? b("mode", "remplir", "Image entière", "Montrer toute l'image") : b("mode", "remplir", "Remplir", "Agrandir l'image pour remplir la case (les bords sont coupés)"))
+      + b("vider", "fermer", "Enlever", "Enlever l'image de cette case") : ""}
+    ${l.cases.length < 6 ? b("col", "colonnes", "Couper en 2", "Ajouter une case à côté") : ""}${pg.lignes.length < 6 ? b("ligne", "lignes", "Ajouter une ligne", "Ajouter une case dessous") : ""}
+    ${casesDe(pg).length > 1 ? b("suppr", "corbeille", "Supprimer la case", "Supprimer cette case de la page") : ""}</div>`;
+}
 function caseDe(el) {
-  const c = el.closest(".case");
+  const c = el.closest(".case, .outils-case");
   return c ? { i: +c.dataset.page, l: +c.dataset.l, c: +c.dataset.c } : null;
 }
 function placer(ref, p) { modifier((pages) => { pages[p.i].lignes[p.l].cases[p.c].ref = ref; }); }
@@ -534,6 +645,12 @@ $("zone-compo").addEventListener("click", async (ev) => {
   }
   const cs = t.closest(".case");
   if (cs && choisie) { placer(choisie, caseDe(cs)); return; }
+  if (cs) {
+    const p = caseDe(cs), meme = caseActive && caseActive.i === p.i && caseActive.l === p.l && caseActive.c === p.c;
+    caseActive = meme ? null : p;
+    dessinerCompo();
+    return;
+  }
   const dep = t.closest("button[data-dep-page]");
   if (dep) {
     const i = +dep.dataset.depPage, j = i + +dep.dataset.sens;
@@ -544,6 +661,21 @@ $("zone-compo").addEventListener("click", async (ev) => {
   if (dup) { modifier((pages) => { pages.splice(+dup.dataset.dupPage + 1, 0, copie(pages[+dup.dataset.dupPage])); }); return; }
   const sup = t.closest("button[data-suppr-page]");
   if (sup) modifier((pages) => { pages.splice(+sup.dataset.supprPage, 1); });
+});
+
+// Au clavier : Entree = clic sur l'image ou la case ; Echap = abandonner le choix en cours.
+$("zone-compo").addEventListener("keydown", (ev) => {
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches(".case, img[data-ref]")) {
+    ev.preventDefault();
+    const sel = ev.target.matches("img") ? `#palette img[data-ref="${ev.target.dataset.ref}"]`
+      : `.case[data-page="${ev.target.dataset.page}"][data-l="${ev.target.dataset.l}"][data-c="${ev.target.dataset.c}"]`;
+    ev.target.click();
+    const n = document.querySelector(sel);
+    if (n) n.focus({ preventScroll: true });
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && (choisie || caseActive) && !document.querySelector("dialog[open]")) { choisie = caseActive = null; dessinerCompo(); }
 });
 
 $("zone-compo").addEventListener("change", async (ev) => {
@@ -559,7 +691,7 @@ $("zone-compo").addEventListener("change", async (ev) => {
     const i = +pr.dataset.preset;
     const refs = casesDe(compo.pages[i]).map((c) => c.ref).filter(Boolean);
     const place = compo.presets[pr.value].lignes.reduce((n, l) => n + l.cases.length, 0);
-    if (refs.length > place) message(`${refs.length - place} image(s) retirée(s) de cette page (pas assez de cases). Bouton « Annuler » pour revenir.`, true);
+    if (refs.length > place) toastLivret(`Pas assez de cases : ${pl(refs.length - place, "image retirée", "images retirées")} de cette page. « Annuler » pour revenir.`, true);
     modifier((pages) => { pages[i] = lignesPreset(pr.value, refs); });
   }
 });
@@ -595,7 +727,7 @@ async function corbeille(ref, restaurer) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ restaurer, utilisateur: $("utilisateur").value.trim() }) });
   if (!r.ok) { message("Opération impossible.", true); return; }
-  message(restaurer ? `${nomElement(e) || "Élément"} restauré : ajouté à la fin du livret.` : "Mis à la corbeille. Vous pouvez le restaurer en bas de la composition.");
+  message(restaurer ? "Image remise, à la fin du livret." : "Image retirée. Pour la remettre : « Retirées », sous les images.");
   await chargerCompo();
   apercuPlusTard();
 }
@@ -772,10 +904,11 @@ async function afficherHistorique() {
   const r = await fetch(`/api/examens/${encodeURIComponent(uid)}/impressions`).catch(() => null);
   if (!r || !r.ok) return;
   const l = await r.json();
-  $("historique").innerHTML = l.length
-    ? "Déjà imprimé : " + l.slice(0, 3).map((x) => `${new Date(x.horodatage).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}${x.utilisateur ? " par " + echapper(x.utilisateur) : ""} (${echapper(x.detail || "")})`).join(" · ")
-      + (l.length > 3 ? ` · et ${l.length - 3} autre(s)` : "") + ` <button type="button" data-imprimer-livret="${echapper(uid)}">Réimprimer</button>`
-    : "Pas encore imprimé.";
+  suivi.imprime = l.length;
+  afficherParcours();
+  $("historique").textContent = l.length
+    ? `Imprimé le ${new Date(l[0].horodatage).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}${l[0].utilisateur ? " par " + l[0].utilisateur : ""}${l.length > 1 ? ` (${l.length} fois en tout)` : ""}`
+    : "Pas encore imprimé";
 }
 
 document.addEventListener("livret-imprime", afficherHistorique);
@@ -813,6 +946,31 @@ function differences(avant, apres) {
   return html;
 }
 
+// Phrases qui ne vont pas ensemble : signalees sur la page, jamais modifiees ni imprimees.
+let remarquesIA = [];
+function dessinerRemarques() {
+  const z = $("ia-remarques");
+  z.hidden = !remarquesIA.length;
+  z.innerHTML = z.hidden ? "" : `<h3>${pl(remarquesIA.length, "phrase")} à relire par le médecin</h3><ul>` + remarquesIA.map((r, i) =>
+    `<li><strong>${echapper(champsIA[r.champ] || "Titre")} : ${echapper(r.probleme)}</strong><q>${echapper(r.extrait)}</q>
+     ${r.autre ? `<span class="secondaire">À comparer avec :</span><q>${echapper(r.autre)}</q>` : ""}
+     <div class="rangee"><button type="button" class="petit" data-voir="${i}">Voir dans le texte</button>
+     <button type="button" class="petit" data-vu="${i}">C'est vu</button></div></li>`).join("") + "</ul>";
+}
+$("ia-remarques").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  if (b.dataset.vu) { remarquesIA.splice(+b.dataset.vu, 1); dessinerRemarques(); return; }
+  const r = remarquesIA[+b.dataset.voir], champ = $(r.champ), lignes = champ.value.split("\n");
+  // Apres une correction, la phrase a pu changer un peu : on retombe sur son numero de ligne.
+  let n = lignes.findIndex((l) => l.trim() === r.extrait);
+  if (n < 0) n = Math.min(r.ligne, lignes.length - 1);
+  const debut = lignes.slice(0, n).reduce((s, l) => s + l.length + 1, 0);
+  champ.scrollIntoView({ block: "center" });
+  champ.focus({ preventScroll: true });
+  champ.setSelectionRange(debut, debut + lignes[n].length);
+});
+
 $("btn-ia").onclick = async () => {
   const b = $("btn-ia");
   const corps = Object.fromEntries(champs.map((k) => [k, $(k).value]));
@@ -824,26 +982,34 @@ $("btn-ia").onclick = async () => {
     const j = await r.json();
     if (!r.ok) { message(j.detail || "Correction par IA impossible.", true); return; }
     propositionsIA = j;
+    remarquesIA = j.remarques || [];
+    dessinerRemarques();
+    const aRelire = remarquesIA.length ? ` ${pl(remarquesIA.length, "phrase")} à relire : voyez l'encadré orange.`
+      : j.coherence_panne ? ` La logique des phrases n'a pas été vérifiée (${j.coherence_panne}).` : "";
     const modifies = Object.keys(champsIA).filter((k) => j[k] && j[k].modifie);
     const ecartes = Object.keys(champsIA).filter((k) => j[k] && j[k].alerte);
     if (!modifies.length) {
-      message(ecartes.length ? `Aucune correction sûre : proposition écartée (${ecartes.map((k) => j[k].alerte).join(", ")}).`
-                             : "L'IA n'a trouvé aucune faute.");
+      message((ecartes.length ? `Aucune correction sûre : proposition écartée (${ecartes.map((k) => j[k].alerte).join(", ")}).`
+                              : "L'IA n'a trouvé aucune faute.") + aRelire);
       return;
     }
     $("ia-champs").innerHTML = Object.keys(champsIA).filter((k) => j[k] && (j[k].modifie || j[k].alerte)).map((k) => j[k].modifie
       ? `<fieldset><legend><label><input type="checkbox" data-ia="${k}" checked> ${champsIA[k]}</label></legend>
-         <div class="ia-diff">${differences(j[k].avant, j[k].apres)}</div></fieldset>`
+         <div class="ia-diff">${differences(j[k].avant, j[k].apres)}</div>
+         ${(j[k].gardees || []).map((g) => `<p class="ia-gardee">${ic("alerte")}<span>Phrase gardée telle quelle : « ${echapper(g.texte)} » (${echapper(g.raison)}). Relisez-la vous-même.</span></p>`).join("")}</fieldset>`
       : `<fieldset><legend>${champsIA[k]}</legend><p class="secondaire">Proposition écartée : ${echapper(j[k].alerte)}. Texte gardé tel quel.</p></fieldset>`).join("");
+    $("ia-a-relire").hidden = !aRelire;
+    $("ia-a-relire").innerHTML = aRelire ? `${ic("alerte")}<span>${echapper(aRelire.trim())}</span>` : "";
     $("dialogue-ia").showModal();
   } catch (e) {
     message("L'IA ne répond pas (connexion Internet ?).", true);
   } finally { b.disabled = false; b.textContent = "Corriger avec l'IA"; }
 };
 
-$("ia-accepter").onclick = () => {
+$("ia-accepter").onclick = async () => {
   const choisis = [...document.querySelectorAll("input[data-ia]:checked")].map((c) => c.dataset.ia);
-  if (choisis.length && cr && cr.statut === "valide" && !confirm("Le compte rendu est validé : le modifier annulera la validation. Continuer ?")) return;
+  if (choisis.length && cr && cr.statut === "valide" && !(await demander({ titre: "Compte rendu déjà validé", oui: "Modifier quand même",
+    html: "<div>Le modifier annulera la validation : il faudra le valider à nouveau.</div>" }))) return;
   for (const k of choisis) {
     if ($(k).value !== propositionsIA[k].avant) continue;  // texte retape entre-temps : on n'ecrase pas
     $(k).value = propositionsIA[k].apres;

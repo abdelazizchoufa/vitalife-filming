@@ -247,8 +247,14 @@ _RE_TITRE = re.compile(
     re.I)
 
 
+# BMVie ecrit certaines puces « {\listtext ... \u-3913\'ef0} » : sans ce nettoyage, le 0 se colle au texte
+# (« 0Absence de hernie »). Seul le 0 qui suit une puce, DANS le groupe de la puce, est retire.
+_PUCE_ZERO = re.compile(r"(\{\\listtext[^{}]*\\u-\d+ ?\\'[0-9a-fA-F]{2})0\}")
+
+
 def rtf_en_texte(rtf: str) -> str:
     from striprtf.striprtf import rtf_to_text
+    rtf = _PUCE_ZERO.sub(r"\1}", rtf)
     return rtf_to_text(rtf) if rtf.lstrip().startswith("{\\rtf") else rtf
 
 

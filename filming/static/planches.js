@@ -20,14 +20,12 @@ let file = Promise.resolve();
 
 // ---------------------------------------------------------------- utilitaires
 function esc(v) {
-  const s = document.createElement("span");
-  s.textContent = v == null ? "" : String(v);
-  return s.innerHTML;
+  return surete(v);
 }
 function dateDicom(d) { return d && d.length === 8 ? `${d.slice(6, 8)}/${d.slice(4, 6)}/${d.slice(0, 4)}` : ""; }
 function cle(b, i) { return `${b}:${i}`; }
 function lireCle(k) { const [b, i] = k.split(":").map(Number); return { b, i }; }
-function erreur(msg) { const e = $("erreur"); e.hidden = !msg; e.textContent = msg || ""; }
+function erreur(msg) { const e = $("erreur"); e.hidden = !msg; e.innerHTML = msg ? `${ic("alerte")}<span>${esc(msg)}</span>` : ""; }
 
 async function api(url, opt = {}) {
   const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opt });
@@ -130,7 +128,7 @@ function htmlCase(b, i, k) {
 
 function rendrePages() {
   const main = $("pages");
-  if (!P.blocs.length) { main.innerHTML = `<p class="vide-pages">Aucune série filmée. Ajoutez une série.</p>`; return; }
+  if (!P.blocs.length) { main.innerHTML = `<p class="vide">Aucune série sur les planches. Cliquez « Ajouter une série ».</p>`; return; }
   const [c, l] = P.grille;
   const liste = pages();
   main.innerHTML = liste.map((pg, pi) => {
@@ -190,25 +188,27 @@ function rendrePanneau() {
     const ns = (E.series || []).find((x) => x.series_uid === b.series_uid);
     return `<div class="bloc" data-b="${bi}">
       <div class="tete"><input type="text" data-titre value="${esc(b.titre)}" aria-label="Titre de la série">
-        <button class="petit danger" data-suppr-bloc title="Retirer cette série des planches">✕</button></div>
-      <div class="rangee">Série <select data-serie>${series.map((x) =>
-        `<option value="${esc(x.series_uid)}" ${x.series_uid === b.series_uid ? "selected" : ""}>${esc(x.description || "Série")} (${x.nb_images})</option>`).join("")}</select></div>
-      <div class="rangee">Fenêtre <select data-preset-bloc>${optionsPreset(b.fenetre)}</select>
-        W <input type="number" data-bw value="${b.fenetre[0]}"> L <input type="number" data-bl value="${b.fenetre[1]}">
-        <button class="petit" data-appl-fen>OK</button></div>
-      <div class="rangee"><select data-mode>${MODES.map(([v, t]) => `<option value="${v}" ${s.mode === v ? "selected" : ""}>${t}</option>`).join("")}</select>
-        <input type="number" min="1" data-valeur value="${s.valeur ?? ""}" title="Nombre d'images ou N"></div>
-      <div class="rangee">de la coupe <input type="number" min="1" data-debut value="${s.debut ?? ""}" placeholder="1">
-        à <input type="number" min="1" data-fin value="${s.fin ?? ""}" placeholder="${ns ? ns.nb_images : ""}">
+        <button class="petit danger" data-suppr-bloc title="Enlever cette série des planches">Enlever</button></div>
+      <label class="large">Série <select data-serie>${series.map((x) =>
+        `<option value="${esc(x.series_uid)}" ${x.series_uid === b.series_uid ? "selected" : ""}>${esc(x.description || "Série")} (${x.nb_images})</option>`).join("")}</select></label>
+      <label class="large">Fenêtre <select data-preset-bloc>${optionsPreset(b.fenetre)}</select></label>
+      <div class="rangee"><label>W <input type="number" data-bw value="${b.fenetre[0]}"></label> <label>L <input type="number" data-bl value="${b.fenetre[1]}"></label>
+        <button class="petit" data-appl-fen>Appliquer</button></div>
+      <div class="rangee"><select data-mode aria-label="Choix des coupes">${MODES.map(([v, t]) => `<option value="${v}" ${s.mode === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <input type="number" min="1" data-valeur value="${s.valeur ?? ""}" title="Nombre d'images ou N" aria-label="Nombre"></div>
+      <div class="rangee"><label>Coupes <input type="number" min="1" data-debut value="${s.debut ?? ""}" placeholder="1"></label>
+        <label>à <input type="number" min="1" data-fin value="${s.fin ?? ""}" placeholder="${ns ? ns.nb_images : ""}"></label>
         <button class="petit" data-appl-sel>Appliquer</button></div>
-      <div class="compte">${b.cases.length} image(s) filmée(s) sur ${ns ? ns.nb_images : "?"} coupes</div>
+      <div class="secondaire">${pl(b.cases.length, "image")} sur ${ns ? ns.nb_images : "?"} coupes</div>
     </div>`;
   }).join("");
   majOutils();
 }
 
 function majOutils() {
-  $("nb-sel").textContent = sel.size ? `(${sel.size})` : "";
+  $("nb-sel").textContent = sel.size > 1 ? `${sel.size} choisies` : "";
+  $("aide-sel").hidden = sel.size > 0;
+  $("outils-image").hidden = !sel.size;
   const k = premiereCase();
   if (k) {
     $("f-w").value = k.fenetre[0]; $("f-l").value = k.fenetre[1];
@@ -228,30 +228,33 @@ function premiereCase() {
 
 function rendreEntete() {
   $("patient").textContent = E.patient_nom || "Sans nom";
-  $("examen-info").textContent = [`ID ${E.patient_id || "-"}`, dateDicom(E.date_examen), E.description].filter(Boolean).join(" · ");
+  $("examen-info").textContent = [E.patient_id ? `ID ${E.patient_id}` : "", dateDicom(E.date_examen), E.description].filter(Boolean).join(" · ");
   const st = $("statut");
   if (P && P.validation) {
-    st.textContent = `Validé par ${P.validation.par} le ${new Date(P.validation.le).toLocaleString("fr-FR")}`;
-    st.className = "statut valide";
+    st.innerHTML = `${ic("coche")}Validé par ${esc(P.validation.par)}`;
+    st.title = `Le ${new Date(P.validation.le).toLocaleString("fr-FR")}`;
+    st.className = "pastille valide";
   } else if (P) {
-    st.textContent = `Non validé · ${P.nb_pages} page(s)`;
-    st.className = "statut";
+    st.innerHTML = `${ic("faire")}Pas encore validé · ${pl(P.nb_pages, "page")}`;
+    st.title = "";
+    st.className = "pastille brouillon";
   }
+  st.hidden = !P;
   const al = [...(E.alertes || [])];
   if (E.completude === "incomplet") al.unshift("Examen incomplet : renvoyez-le depuis le scanner avant de valider.");
   const ba = $("bandeau-alertes");
   ba.hidden = !al.length;
-  ba.innerHTML = al.map((a) => `<p>⚠ ${esc(a)}</p>`).join("");
+  ba.innerHTML = al.map((a) => `<p>${ic("alerte")} ${esc(a)}</p>`).join("");
 
   const bm = $("bandeau-modele");
   if (P && !P.modele_confirme) {
     bm.hidden = false;
     const mots = (P.mots_detectes || []).length ? ` (d'après : ${P.mots_detectes.map(esc).join(", ")})` : " (rien de reconnu)";
-    bm.innerHTML = `Type d'examen proposé : <strong>${esc(P.modele_nom)}</strong>${mots}.
-      Vérifiez-le. Changer : <select id="choix-modele">${MODELES.map((m) =>
+    bm.innerHTML = `<span>Type d'examen proposé : <strong>${esc(P.modele_nom)}</strong><span class="secondaire">${mots}</span></span>
+      <select id="choix-modele" aria-label="Type d'examen" title="Changer de type refait les planches">${MODELES.map((m) =>
         `<option value="${m.id}" ${m.id === P.modele_id ? "selected" : ""}>${esc(m.nom)}</option>`).join("")}</select>
-      <button id="confirmer-modele">Confirmer ce type</button>
-      <span class="secondaire">(changer de type refait les planches)</span>`;
+      <button id="confirmer-modele" class="petit">C'est le bon type</button>
+      <span class="secondaire">Changer de type refait les planches.</span>`;
     $("choix-modele").onchange = (ev) => changerModele(ev.target.value);
     $("confirmer-modele").onclick = () => enregistrer((p) => { p.modele_confirme = true; });
   } else {
@@ -506,7 +509,12 @@ main.addEventListener("keydown", (ev) => {
 
 document.addEventListener("keydown", (ev) => {
   if (ev.target.matches("input, select, textarea")) return;
-  if (ev.key === "Escape") location.href = "/";
+  if (ev.key === "Escape") {
+    if (!sel.size) { location.href = "/"; return; }
+    sel = new Set(); focusCle = null;  // 1er Échap : lacher la selection ; 2e : retour aux dossiers
+    document.querySelectorAll(".case.sel").forEach((x) => x.classList.remove("sel"));
+    majOutils();
+  }
   if ((ev.key === "p" || ev.key === "P") && !ev.ctrlKey) $("btn-pdf").click();
 });
 
@@ -563,7 +571,7 @@ async function charger() {
   const actions = document.querySelector(".actions");
   if (!$("valideur")) {
     const inp = document.createElement("input");
-    inp.id = "valideur"; inp.type = "text"; inp.placeholder = "Votre nom"; inp.size = 12;
+    inp.id = "valideur"; inp.type = "text"; inp.placeholder = "Votre nom"; inp.size = 10;
     inp.setAttribute("aria-label", "Nom de la personne qui valide");
     inp.value = localStorage.getItem("filming.nom") || "";
     inp.onchange = () => localStorage.setItem("filming.nom", inp.value.trim());

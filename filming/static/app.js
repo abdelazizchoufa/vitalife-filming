@@ -3,13 +3,13 @@
 const $ = (id) => document.getElementById(id);
 let examens = [];
 let choisi = null;
-let vue = localStorage.getItem("filming.vue") || "patients";
+let vue = localStorage.getItem("filming.vue") || "jour";
+let filtreJour = "tout";
+let jourChoisi = null;  // null = aujourd'hui, meme si la page reste ouverte la nuit
 let patientChoisi = null;
 
 function texte(v) {
-  const s = document.createElement("span");
-  s.textContent = v == null ? "" : String(v);
-  return s.innerHTML;
+  return surete(v);
 }
 
 function dateDicom(d, h) {
@@ -22,40 +22,53 @@ function dateDicom(d, h) {
 function heureIso(iso) {
   if (!iso) return "";
   const d = new Date(iso);
-  return d.toLocaleDateString("fr-FR") + " " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return "Aujourd'hui " + h;
+  if (d.toDateString() === new Date(Date.now() - 86400000).toDateString()) return "Hier " + h;
+  return d.toLocaleDateString("fr-FR") + " " + h;
 }
 
+function age(n) {
+  if (!n || n.length !== 8) return "";
+  const j = new Date(), a = j.getFullYear() - +n.slice(0, 4) - ((j.getMonth() + 1) * 100 + j.getDate() < +n.slice(4) ? 1 : 0);
+  return a >= 0 && a < 130 ? pl(a, "an") : "";
+}
+
+const pastilleEtat = (classe, icone, mot) => `<span class="etat ${classe}">${ic(icone)}${mot}</span>`;
+
 function badge(e) {
-  if (e.reception === "en_cours") return `<span class="etat en_cours">En cours…</span>`;
-  if (e.completude === "incomplet") return `<span class="etat incomplet">Incomplet</span>`;
-  if (e.completude === "a_verifier") return `<span class="etat a_verifier">À vérifier</span>`;
-  if (e.certain || e.confirme_par) return `<span class="etat complet">Complet</span>`;
-  return `<span class="etat presume">Complet ? à comparer</span>`;
+  if (e.reception === "en_cours") return pastilleEtat("en_cours", "attente", "Arrive…");
+  if (e.completude === "incomplet") return pastilleEtat("incomplet", "alerte", "Incomplet");
+  if (e.completude === "a_verifier") return pastilleEtat("a_verifier", "alerte", "À vérifier");
+  if (e.certain || e.confirme_par) return pastilleEtat("complet", "coche", "Complet");
+  return pastilleEtat("presume", "faire", "À comparer");
 }
 
 function seriesUtiles(e) {
   return (e.series || []).filter((s) => s.etat !== "scout");
 }
 
+const lienCR = (uid) => `/static/compte_rendu.html?uid=${encodeURIComponent(uid)}`;
+const boutonImprimer = (uid, mot, classe) => `<button class="${classe || ""}" data-imprimer-livret="${texte(uid)}">${ic("imprimer")}${mot || "Imprimer le livret"}</button>`;
+
 function ligne(e) {
   const series = seriesUtiles(e).map((s) => texte(s.description || "Série")).join(", ");
-  const alerte = e.alertes.filter((a) => a.startsWith("ID")).map((a) => `<span class="alerte-id">⚠ ${texte(a)}</span>`).join("");
+  const alerte = e.alertes.filter((a) => a.startsWith("ID")).map((a) => `<span class="alerte-id">${ic("alerte")}${texte(a)}</span>`).join("");
   return `<tr tabindex="0" data-uid="${texte(e.study_uid)}" class="${e.study_uid === choisi ? "choisi" : ""}">
-    <td>${heureIso(e.premiere_image)}</td>
-    <td>${texte(e.patient_nom) || "<em>sans nom</em>"}<div class="secondaire">${texte(e.sexe || "")} ${texte(e.age || "")}</div></td>
-    <td>${texte(e.patient_id)}${alerte}</td>
-    <td>${e.type_examen ? `<strong>${texte(e.type_examen)}</strong>` : texte(e.description) || "<em class='secondaire'>sans description</em>"}<div class="secondaire">${series}</div></td>
+    <td><span class="nom">${texte(e.patient_nom) || "Sans nom"}</span><div class="secondaire">${[e.patient_id ? "ID " + texte(e.patient_id) : "", texte(e.sexe || ""), texte(e.age || "")].filter(Boolean).join(" · ")}</div>${alerte}</td>
+    <td>${texte(e.type_examen || e.description) || "<span class='secondaire'>Sans description</span>"}<div class="secondaire">${series}</div></td>
+    <td class="masquable">${heureIso(e.premiere_image)}</td>
     <td class="num">${e.nb_images}</td>
-    <td class="num">${filmsDe(e.study_uid).length || ""}</td>
+    <td class="num">${filmsDe(e.study_uid).length || "—"}</td>
     <td>${badge(e)}</td>
   </tr>`;
 }
 
 function detail(e) {
   const series = (e.series || []).map((s) => {
-    const etat = s.etat === "scout" ? `<span class="secondaire">scout</span>`
-      : s.etat === "incomplet" ? `<span class="etat incomplet">Incomplète</span>`
-      : s.certain ? `<span class="etat complet">Complète</span>` : `<span class="etat presume">Sans trou détecté</span>`;
+    const etat = s.etat === "scout" ? `<span class="secondaire">repérage</span>`
+      : s.etat === "incomplet" ? pastilleEtat("incomplet", "alerte", "Incomplète")
+      : s.certain ? pastilleEtat("complet", "coche", "Complète") : pastilleEtat("presume", "coche", "Sans trou");
     const nb = s.attendu ? `${s.nb_images} / ${s.attendu}` : `${s.nb_images}`;
     const motifs = s.motifs.length ? `<ul>${s.motifs.map((m) => `<li>${texte(m)}</li>`).join("")}</ul>` : "";
     return `<div class="serie"><div class="tete"><span>${texte(s.numero ?? "")} · ${texte(s.description || "Série")}
@@ -65,52 +78,59 @@ function detail(e) {
 
   let consigne = "";
   if (e.reception === "en_cours") {
-    consigne = `<div class="consigne">Réception en cours : ${e.nb_images} images reçues.</div>`;
+    consigne = `<div class="consigne">Les images arrivent : ${e.nb_images} reçues.</div>`;
   } else if (e.completude === "incomplet") {
     consigne = `<div class="consigne rouge">Examen incomplet. Renvoyez-le depuis le scanner : les images déjà reçues ne seront pas dupliquées.</div>`;
   } else if (!e.certain && !e.confirme_par) {
     consigne = `<div class="consigne">Le scanner n'indique pas le nombre d'images attendu. Comparez avec le nombre affiché sur la console, puis confirmez.
-      <p><button id="confirmer">Confirmer : nombre identique au scanner</button></p></div>`;
+      <button class="principal" data-confirmer="${texte(e.study_uid)}">Même nombre qu'au scanner : confirmer</button></div>`;
   } else if (e.confirme_par) {
     consigne = `<p class="secondaire">Nombre d'images confirmé par ${texte(e.confirme_par)}.</p>`;
   }
 
-  const planches = e.reception === "terminee"
-    ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length || e.nb_ajouts ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
-       <a class="bouton" href="/static/planches.html?uid=${encodeURIComponent(e.study_uid)}">Préparer les planches</a></p>` : "";
+  const planches = e.reception === "terminee" ? actionsExamen(e) : "";
 
-  const alertes = e.alertes.length ? `<div class="consigne rouge">${e.alertes.map((a) => `⚠ ${texte(a)}`).join("<br>")}
-    <br>Vérifiez l'identité du patient avant toute impression.</div>` : "";
+  const alertes = e.alertes.length ? `<div class="consigne rouge">${e.alertes.map((a) => `<span>${ic("alerte")} ${texte(a)}</span>`).join("")}
+    <strong>Vérifiez l'identité du patient avant toute impression.</strong></div>` : "";
 
-  return `<h2>${texte(e.patient_nom) || "Sans nom"}</h2>
-    <div class="secondaire">${texte(e.description || "Sans description")}</div>
+  const fs = filmsDe(e.study_uid);
+  return `<div><h2>${texte(e.patient_nom) || "Sans nom"}</h2>
+      <div class="secondaire">${texte(e.type_examen || e.description || "Sans description")}</div></div>
     ${alertes}
+    ${planches}
+    ${consigne}
     <dl>
       <dt>ID patient</dt><dd>${texte(e.patient_id) || "—"}</dd>
       <dt>NIP / NIV</dt><dd>${texte(e.nip || "—")} / ${texte(e.niv || "—")}</dd>
-      <dt>Naissance</dt><dd>${dateDicom(e.naissance) || "—"}</dd>
-      <dt>Âge · sexe</dt><dd>${texte(e.age || "—")} · ${texte(e.sexe || "—")}</dd>
+      <dt>Naissance</dt><dd>${dateDicom(e.naissance) || "—"}${age(e.naissance) ? ` (${age(e.naissance)})` : ""}</dd>
+      <dt>Sexe</dt><dd>${{ M: "Homme", F: "Femme" }[e.sexe] || texte(e.sexe || "—")}</dd>
       <dt>Examen du</dt><dd>${dateDicom(e.date_examen, e.heure_examen) || "—"}</dd>
       <dt>Images</dt><dd>${e.nb_images}${e.nb_ajouts ? ` + ${e.nb_ajouts} de Myrian` : ""}</dd>
       <dt>BMVie</dt><dd>${lienBmvie(e)}</dd>
     </dl>
-    ${consigne}
-    ${planches}
-    <h3>Films du scanner (${filmsDe(e.study_uid).length})</h3>
-    ${filmsDe(e.study_uid).length ? `<div class="films-examen">${filmsDe(e.study_uid).map((f) => vignette(f, true)).join("")}</div>`
-      : `<p class="secondaire">Aucun film rattaché.</p>`}
-    ${series}`;
+    <div><h3>Films du scanner (${fs.length})</h3>
+    ${fs.length ? `<div class="films-examen">${fs.map((f) => vignette(f)).join("")}</div>` : `<p class="secondaire">Aucun film pour l'instant.</p>`}</div>
+    <div><h3>Séries</h3>${series}</div>`;
+}
+
+// Une seule action principale : ouvrir le compte rendu et le livret.
+function actionsExamen(e, details) {
+  const pret = filmsDe(e.study_uid).length || e.nb_ajouts;
+  return `<div class="actions-examen"><a class="bouton principal" href="${lienCR(e.study_uid)}">Compte rendu et livret</a>
+    ${pret ? boutonImprimer(e.study_uid) : ""}
+    <a class="bouton discret" href="/static/planches.html?uid=${encodeURIComponent(e.study_uid)}">Préparer les planches</a>
+    ${details ? `<button class="discret" data-ouvrir-examen="${texte(e.study_uid)}">Détail de l'examen</button>` : ""}</div>`;
 }
 
 function lienBmvie(e) {
   // Relie a sa demande BMVie ? Toujours corrigeable a la main.
   return e.ris_id
     ? `${texte(e.type_examen || "Relié")} <span class="secondaire">(${texte(e.ris_motif || "relié")})</span> <button class="lien" data-relier-examen="${texte(e.study_uid)}">Changer</button>`
-    : `<span class="etat a_verifier">Non relié</span> <button data-relier-examen="${texte(e.study_uid)}">Relier à une demande BMVie</button>`;
+    : `${pastilleEtat("a_verifier", "alerte", "Non relié")} <button class="petit" data-relier-examen="${texte(e.study_uid)}">Relier à une demande BMVie</button>`;
 }
 
 function boutonFilms(l, libelle, classe) {
-  return l.length ? `<button class="${classe || ""}" data-rattacher-films="${l.map((f) => texte(f.id)).join(",")}">${libelle}</button>` : "";
+  return l.length ? `<button class="${classe || "petit"}" data-rattacher-films="${l.map((f) => texte(f.id)).join(",")}">${libelle}</button>` : "";
 }
 
 function sansAccents(t) {
@@ -138,30 +158,24 @@ function examensVisibles() {
 
 function filmsDe(uid) { return films.filter((f) => f.study_uid === uid); }
 
-function vignette(f, petit) {
-  return `<div class="film"><a href="/api/films/${encodeURIComponent(f.id)}.png" target="_blank" title="Ouvrir le film en grand">
-      <img src="/api/films/${encodeURIComponent(f.id)}.png" alt="Film du ${heureIso(f.recu_le)}" loading="lazy"></a>
-      <div>${heureIso(f.recu_le)}</div>
-      <div class="secondaire">${!f.study_uid ? "Rangé par le nom (BMVie)" : f.classement === "auto" ? "Classé automatiquement" : "Classé par " + texte(f.rattache_par || "")}</div>
+function vignette(f) {
+  const u = encodeURIComponent(f.id);
+  return `<div class="film"><a href="/api/films/${u}.png" target="_blank" title="Ouvrir le film en grand">
+      <img src="/api/films/${u}/vignette.png" alt="Film reçu ${heureIso(f.recu_le)}" loading="lazy"></a>
+      <span>${heureIso(f.recu_le)}</span>
+      <span class="secondaire">${!f.study_uid ? "Rangé grâce au nom" : f.classement === "auto" ? "Rangé tout seul" : "Rangé par " + texte(f.rattache_par || "")}</span>
       ${boutonFilms([f], "Changer de dossier", "lien")}</div>`;
 }
 
+const VIDE_DETAIL = (mot) => `<p class="vide">Cliquez sur ${mot} pour voir son dossier ici.</p>`;
+
 function afficher() {
-  const corps = $("examens");
   const visibles = examensVisibles();
-  $("compte").textContent = `${visibles.length} examen(s)` + (visibles.length !== examens.length ? ` sur ${examens.length}` : "");
-  corps.innerHTML = visibles.length ? visibles.map(ligne).join("")
-    : `<tr><td colspan="7" class="vide">${examens.length ? "Aucun examen ne correspond à la recherche." : "Aucun examen reçu pour l'instant."}</td></tr>`;
+  $("compte").textContent = pl(visibles.length, "examen") + (visibles.length !== examens.length ? ` sur ${examens.length}` : "");
+  poser($("examens"), visibles.length ? visibles.map(ligne).join("")
+    : `<tr><td colspan="6" class="vide">${examens.length ? "Aucun examen ne correspond à la recherche." : "Aucun examen reçu pour l'instant."}</td></tr>`);
   const e = examens.find((x) => x.study_uid === choisi);
-  const panneau = $("detail");
-  if (e) {
-    panneau.hidden = false;
-    panneau.innerHTML = detail(e);
-    const b = $("confirmer");
-    if (b) b.onclick = () => confirmer(e.study_uid);
-  } else {
-    panneau.hidden = true;
-  }
+  poser($("detail"), e ? detail(e) : VIDE_DETAIL("un examen"));
 }
 
 function clePatient(nom, naissance, id) {
@@ -222,115 +236,241 @@ function patientsVisibles() {
 
 function afficherPatients() {
   const l = patientsVisibles();
-  $("compte").textContent = `${l.length} patient(s)`;
-  $("patients").innerHTML = l.length ? l.map((p) => {
-    const libres = p.films.filter((f) => !f.study_uid).length;
-    return `<div class="patient ${p.cle === patientChoisi ? "choisi" : ""}" tabindex="0" data-patient="${texte(p.cle)}">
-      <div><span class="nom">${texte(p.nom || "Sans nom")}</span>
-        <div class="secondaire">${p.naissance ? "Né(e) le " + dateDicom(p.naissance) : "Date de naissance inconnue"}
-          ${p.ids.size ? " · ID " + texte([...p.ids].join(", ")) : ""}</div></div>
-      <div class="resume">${p.demandes.length ? `<strong>${texte(p.demandes.map((q) => q.libelle).join(", "))}</strong><br>` : ""}${p.examens.length} examen(s) · ${p.films.length} film(s)
-        ${libres ? `<div><span class="etat presume">${libres} film(s) en attente des images</span></div>` : ""}
-        <div class="secondaire">${heureIso(p.dernier)}</div></div>
-    </div>`;
-  }).join("") : `<p class="vide">Aucun patient${examens.length || films.length ? " ne correspond à la recherche" : " pour l'instant"}.</p>`;
+  $("compte").textContent = pl(l.length, "patient");
+  poser($("patients"), l.length ? l.map((p) => {
+    const quoi = p.demandes.map((q) => q.libelle).join(", ") || p.examens.map((e) => e.type_examen || e.description).filter(Boolean).join(", ");
+    const nf = p.films.length;
+    return `<button type="button" class="patient ${p.cle === patientChoisi ? "choisi" : ""}" data-patient="${texte(p.cle)}" aria-pressed="${p.cle === patientChoisi}">
+      <span><span class="nom">${texte(p.nom || "Sans nom")}</span></span>
+      <span class="droite secondaire">${heureIso(p.dernier)}</span>
+      <span>${texte(quoi || "Examen sans description")} <span class="secondaire">${p.naissance ? "· " + age(p.naissance) + ", né(e) le " + dateDicom(p.naissance) : p.ids.size ? "· ID " + texte([...p.ids].join(", ")) : ""}</span></span>
+      <span class="droite">${nf ? etape("ok", pl(nf, "film")) : p.examens.length ? etape("ok", "Images reçues") : etape("attente", "En attente")}</span>
+    </button>`;
+  }).join("") : `<p class="vide">Aucun patient${examens.length || films.length ? " ne correspond à la recherche" : " pour l'instant"}.</p>`);
 }
 
 function dossierPatient(p) {
   const ex = p.examens.slice().sort((a, b) => String(b.premiere_image).localeCompare(String(a.premiere_image)));
   const libres = p.films.filter((f) => !f.study_uid);
-  return `<h2>${texte(p.nom || "Sans nom")}</h2>
-    <dl>
-      <dt>Naissance</dt><dd>${dateDicom(p.naissance) || "—"}</dd>
-      <dt>ID patient</dt><dd>${texte([...p.ids].join(", ")) || "—"}</dd>
-      <dt>Examens</dt><dd>${p.examens.length}</dd>
-      <dt>Films</dt><dd>${p.films.length}</dd>
-    </dl>
-    ${p.demandes.map((q) => {
-      const recu = p.examens.some((e) => e.ris_id === q.id);
-      return `<div class="dossier-examen"><h4><span>Demande BMVie · ${texte(q.libelle)}</span>
-        ${recu ? `<span class="etat complet">Examen reçu</span>` : `<span class="etat en_cours">En attente des images</span>`}</h4>
-        <div class="secondaire">Enregistrée le ${heureIso(q.date)} · N° patient BMVie ${texte(q.patient_bmvie)}</div>
-        ${!recu && p.films.some((f) => f.ris_id === q.id && !f.study_uid)
-          ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent("ris:" + q.id)}">Compte rendu et livret</a> <button class="principal" data-imprimer-livret="${texte("ris:" + q.id)}">Imprimer le livret</button></p>` : ""}</div>`;
+  const infos = [p.naissance ? `Né(e) le ${dateDicom(p.naissance)}${age(p.naissance) ? ` (${age(p.naissance)})` : ""}` : "Date de naissance inconnue", p.ids.size ? "ID " + texte([...p.ids].join(", ")) : ""];
+  return `<div><h2>${texte(p.nom || "Sans nom")}</h2><div class="secondaire">${infos.filter(Boolean).join(" · ")}</div></div>
+    ${p.demandes.filter((q) => !p.examens.some((e) => e.ris_id === q.id)).map((q) => {
+      const fs = p.films.filter((f) => f.ris_id === q.id && !f.study_uid);
+      return `<div class="dossier-examen"><div class="tete"><div><h3>${texte(q.libelle)}</h3>
+          <div class="secondaire">Enregistré ${heureIso(q.date)} · N° BMVie ${texte(q.patient_bmvie)}</div></div>
+          ${fs.length ? pastilleEtat("complet", "coche", pl(fs.length, "film reçu", "films reçus")) : pastilleEtat("attente", "attente", "Films attendus")}</div>
+        ${fs.length ? `<div class="actions-examen"><a class="bouton principal" href="${lienCR("ris:" + q.id)}">Compte rendu et livret</a> ${boutonImprimer("ris:" + q.id)}</div>`
+          : `<p class="secondaire">Rien à faire : les films se rangeront ici dès que le scanner les enverra.</p>`}</div>`;
     }).join("")}
     ${ex.map((e) => {
       const fs = filmsDe(e.study_uid);
       return `<div class="dossier-examen">
-        <h4><span>${dateDicom(e.date_examen, e.heure_examen) || heureIso(e.premiere_image)} · ${texte(e.type_examen || e.description || seriesUtiles(e).map((s) => s.description).join(", ") || "Examen")}</span>${badge(e)}</h4>
-        <div class="secondaire">${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} image(s) Myrian` : ""} · NIV ${texte(e.niv || "—")}</div>
+        <div class="tete"><div><h3>${texte(e.type_examen || e.description || seriesUtiles(e).map((s) => s.description).join(", ") || "Examen")}</h3>
+          <div class="secondaire">${dateDicom(e.date_examen, e.heure_examen) || heureIso(e.premiere_image)} · ${pl(e.nb_images, "image")}${e.nb_ajouts ? ` · ${e.nb_ajouts} de Myrian` : ""}${e.niv ? " · NIV " + texte(e.niv) : ""}</div></div>${badge(e)}</div>
+        ${e.reception === "terminee" ? actionsExamen(e, true) : ""}
         <div class="secondaire">BMVie : ${lienBmvie(e)}</div>
-        ${e.reception === "terminee" ? `<p><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(e.study_uid)}">Compte rendu et livret</a> ${filmsDe(e.study_uid).length || e.nb_ajouts ? `<button class="principal" data-imprimer-livret="${texte(e.study_uid)}">Imprimer le livret</button>` : ""}
-           <a class="bouton" href="/static/planches.html?uid=${encodeURIComponent(e.study_uid)}">Préparer les planches</a>
-           <button class="lien" data-ouvrir-examen="${texte(e.study_uid)}">Détail de l'examen</button></p>` : ""}
-        <div class="secondaire">Films du scanner : ${fs.length}</div>
-        ${fs.length ? `<div class="films-examen">${fs.map((f) => vignette(f, true)).join("")}</div>` : ""}
+        ${fs.length ? `<div class="films-examen">${fs.map((f) => vignette(f)).join("")}</div>` : `<div class="secondaire">Aucun film du scanner pour l'instant.</div>`}
       </div>`;
     }).join("")}
-    ${libres.length ? `<div class="consigne">${libres.length} film(s) rangé(s) dans ce dossier, en attente des images.
-      Dès que l'examen arrive, ils y seront rattachés automatiquement. ${boutonFilms(libres, "Rattacher à un autre dossier")}</div>
-      <div class="films-examen">${libres.map((f) => vignette(f, false)).join("")}</div>` : ""}`;
+    ${libres.length ? `<div class="dossier-examen"><div class="tete"><h3>Films (${libres.length})</h3>${boutonFilms(libres, "Ranger dans un autre dossier", "petit")}</div>
+      <div class="films-examen">${libres.map((f) => vignette(f)).join("")}</div></div>` : ""}`;
+}
+
+const heureCourte = (h) => (/^\d{4}$/.test(h || "") ? h.slice(0, 2) + ":" + h.slice(2) : h || "—");
+let lignesJour = null, anciensJour = [], konica = null;
+
+const isoJour = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const jourAffiche = () => jourChoisi || isoJour(new Date());
+const jourEnMots = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR",
+  { weekday: "long", day: "numeric", month: "long", ...(iso.slice(0, 4) !== String(new Date().getFullYear()) ? { year: "numeric" } : {}) });
+
+function changerJour(pas) {
+  const d = new Date(jourAffiche() + "T12:00:00");
+  d.setDate(d.getDate() + pas);
+  const iso = isoJour(d), auj = isoJour(new Date());
+  if (iso > auj) return;
+  allerAuJour(iso === auj ? null : iso);
+}
+function allerAuJour(iso) { jourChoisi = iso; lignesJour = null; anciensJour = []; filtreJour = "tout"; afficherTableau(); }
+
+function duree(iso) {
+  const m = Math.floor((Date.now() - new Date(iso)) / 60000);
+  return !iso || isNaN(m) || m < 1 ? "" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : "";
+}
+
+// Chaque scanner montre son parcours : films, compte rendu, livret.
+function parcoursJour(x) {
+  const attente = !jourChoisi && x.depuis ? duree(x.depuis) : "";
+  const depuis = attente ? `<div class="secondaire depuis">depuis ${attente}</div>` : "";
+  const cr = x.attend === "films" && !x.compte_rendu ? "" : !x.compte_rendu ? etape("attente", "Attendu") + depuis
+    : !x.signature ? etape("alerte", "Sans signature", "Aucun médecin signataire dans le compte rendu")
+    : etape("ok", x.compte_rendu === "validé" ? "Validé" : "Écrit");
+  const livret = x.niveau === "a_faire" ? etape("a-faire", "À imprimer")
+    : x.imprime_le ? etape("ok", "Imprimé", heureIso(x.imprime_le)) + `<div class="secondaire depuis">${heureIso(x.imprime_le)}${x.nb_impressions > 1 ? ` · ${x.nb_impressions} fois` : ""}</div>`
+    : "";
+  return [x.films ? etape("ok", pl(x.films, "film")) : x.attend === "films" ? etape("attente", jourChoisi ? "Jamais reçus" : "Attendus") + depuis : etape("ok", "Images Myrian"), cr, livret];
+}
+
+// Ranges par ce qu'il y a a faire : ce qui attend le manipulateur est toujours en haut.
+const GROUPES = [
+  ["a_faire", "À imprimer", ""],
+  ["ancien", "À imprimer, jours précédents", "Prêts, mais jamais imprimés"],
+  ["compte_rendu", "Compte rendu attendu", "Il arrive tout seul depuis BMVie"],
+  ["films", "Films attendus", "Ils arrivent quand le scanner les envoie"],
+  ["fait", "Livrets imprimés", ""],
+];
+
+function ligneJour(x, nonRelies) {
+  const [f, c, v] = parcoursJour(x);
+  const autreJour = x.date && x.date !== jourAffiche() ? ` · <strong>${jourEnMots(x.date)}</strong>` : "";
+  return `<tr data-ouvrir="${texte(x.uid)}">
+      <td class="heure masquable">${texte(heureCourte(x.heure))}</td>
+      <td><a class="nom" href="${lienCR(x.uid)}">${texte(x.nom || "Sans nom")}</a><div class="secondaire">${texte(x.examen || "Examen sans description")}${autreJour}</div>${nonRelies.has(x.uid) ? `<button type="button" class="lien" data-relier-examen="${texte(x.uid)}">${ic("alerte")}Pas relié à BMVie : relier</button>` : ""}</td>
+      <td>${f}</td><td>${c}</td><td>${v}</td>
+      <td class="tb-actions"><div>${x.attend !== "films" ? boutonImprimer(x.uid, x.imprime_le ? "Réimprimer" : "Imprimer", x.niveau === "a_faire" ? "principal petit" : "petit") : ""}
+        <a class="bouton petit" href="${lienCR(x.uid)}">Ouvrir</a></div></td>
+    </tr>`;
+}
+
+function dessinerTableau() {
+  if (vue !== "jour") return;
+  $("jour-titre").textContent = jourEnMots(jourAffiche()).replace(/^./, (c) => c.toUpperCase());
+  $("jour-apres").disabled = $("jour-retour").hidden = !jourChoisi;
+  $("compte").textContent = "";
+  const l = lignesJour && [...lignesJour, ...anciensJour];
+  const nb = (n) => (l ? l.filter((x) => x.niveau === n).length : 0);
+  poser($("filtres"), [["tout", "Tous", l ? l.length : 0], ["a_faire", "À imprimer", nb("a_faire")], ["attente", "En attente", nb("attente")], ["fait", "Imprimés", nb("fait")]].map(([v, t, n]) =>
+    `<button type="button" data-filtre="${v}" class="${v === "a_faire" && n ? "urgent" : ""}" aria-pressed="${filtreJour === v}">${t} <b>${n}</b></button>`).join(""));
+  if (!l) { poser($("tableau"), `<div class="patients"><p class="vide">Chargement…</p></div>`); return; }
+  const q = sansAccents($("recherche").value.trim());
+  const vus = l.filter((x) => (filtreJour === "tout" || x.niveau === filtreJour) && (!q || sansAccents(`${x.nom} ${x.examen} ${x.numero || ""}`).includes(q)));
+  if (!vus.length) {
+    const partout = q ? `<button type="button" data-partout>${ic("chercher")}Chercher dans tous les dossiers</button>` : "";
+    const mot = q ? "Aucun scanner de ce jour ne correspond." : !l.length ? (jourChoisi ? "Aucun scanner ce jour-là." : "Aucun scanner enregistré aujourd'hui. Les patients apparaissent ici dès leur enregistrement dans BMVie.")
+      : { a_faire: "Aucun livret à imprimer.", attente: "Rien en attente.", fait: "Aucun livret imprimé." }[filtreJour];
+    poser($("tableau"), `<div class="patients"><div class="vide"><p>${mot}</p>${partout}</div></div>`);
+    return;
+  }
+  const nonRelies = new Set(examensARelier().map((e) => e.study_uid));
+  const groupe = (x) => (anciensJour.includes(x) ? "ancien" : x.attend || x.niveau);
+  let soucis = konica && konica.configuree && konica.soucis ? `<span class="etape a-faire">${ic("alerte")}Konica : ${texte(konica.soucis)}</span>` : "";
+  poser($("tableau"), `<table class="tb"><thead><tr><th class="masquable">Heure</th><th>Patient</th><th>Films</th><th>Compte rendu</th><th>Livret</th><th><span class="cache">Actions</span></th></tr></thead>
+    ${GROUPES.map(([cle, titre, aide]) => {
+      const g = vus.filter((x) => groupe(x) === cle);
+      if (!g.length) return "";
+      const alerte = cle === "a_faire" || cle === "ancien" ? soucis : "";
+      if (alerte) soucis = "";  // une seule fois, au premier groupe a imprimer
+      const t = cle === "films" && jourChoisi ? "Films jamais reçus" : titre, a = jourChoisi ? "" : aide;
+      return `<tbody class="g-${cle}"><tr class="groupe"><th colspan="6" scope="rowgroup"><div><span>${t}</span> <b>${g.length}</b> <span class="secondaire">${a}</span>${alerte}</div></th></tr>
+        ${g.map((x) => ligneJour(x, nonRelies)).join("")}</tbody>`;
+    }).join("")}</table>`);
 }
 
 async function afficherTableau() {
-  const r = await fetch("/api/tableau").then((x) => x.json()).catch(() => null);
-  if (!r || vue !== "jour") return;
-  const l = r.lignes;
-  const nb = (n) => l.filter((x) => x.niveau === n).length;
-  $("tableau").innerHTML = `
-    <div class="tb-resume">
-      <span class="etat complet">${nb("fait")} imprimé(s)</span>
-      <span class="etat a-faire">${nb("a_faire")} à imprimer</span>
-      <span class="etat en_cours">${nb("attente")} en attente</span>
-      <span class="secondaire">${l.length} scanner(s) aujourd'hui</span>
-    </div>
-    ${l.length ? `<table class="tb"><thead><tr><th>Heure</th><th>Patient</th><th>Examen</th><th class="num">Images</th>
-      <th class="num">Films</th><th>Compte rendu</th><th>Étape</th><th></th></tr></thead><tbody>
-    ${l.map((x) => `<tr class="tb-${x.niveau}">
-      <td>${texte(x.heure || "")}</td><td>${texte(x.nom || "Sans nom")}</td><td>${texte(x.examen)}</td>
-      <td class="num">${x.images ?? "—"}</td><td class="num">${x.films || "—"}</td>
-      <td>${x.compte_rendu ? texte(x.compte_rendu) + (x.signature ? "" : " ⚠ sans signature") : "—"}</td>
-      <td>${texte(x.etape)}${x.imprime_le ? `<div class="secondaire">${heureIso(x.imprime_le)}${x.nb_impressions > 1 ? ` (${x.nb_impressions}×)` : ""}</div>` : ""}</td>
-      <td class="tb-actions"><a class="bouton" href="/static/compte_rendu.html?uid=${encodeURIComponent(x.uid)}">Ouvrir</a>
-        ${x.films ? `<button class="principal" data-imprimer-livret="${texte(x.uid)}">${x.imprime_le ? "Réimprimer" : "Imprimer"}</button>` : ""}</td>
-    </tr>`).join("")}</tbody></table>` : `<p class="vide">Aucun scanner enregistré aujourd'hui.</p>`}`;
+  dessinerTableau();
+  const demande = jourChoisi;
+  const r = await fetch("/api/tableau" + (demande ? "?jour=" + demande : "")).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  if (!r || demande !== jourChoisi) return;  // on a change de jour entre-temps
+  lignesJour = r.lignes;
+  anciensJour = r.anciens || [];
+  if (!demande) {  // le nombre de livrets prets se voit aussi quand la fenetre est derriere (jamais de nom ici)
+    const n = [...lignesJour, ...anciensJour].filter((x) => x.niveau === "a_faire").length;
+    document.title = (n ? `(${n}) ` : "") + "Filming CT - CDM Vitalife";
+  }
+  dessinerTableau();
+}
+
+// Appareils : discret quand tout va bien, en couleur avec le probleme ecrit sinon.
+function service(id, etat, mot, titre) {
+  const el = $(id);
+  el.hidden = !mot;
+  el.className = "service " + etat;
+  el.title = titre || "";
+  poser(el, mot ? ic(etat === "ok" ? "coche" : "alerte") + texte(mot) : "");
+}
+
+async function chargerKonica() {
+  const r = await fetch("/api/imprimante").then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  if (!r) return;
+  konica = r;
+  service("konica", !r.joignable ? "ko" : r.soucis ? "souci" : "ok", !r.configuree ? "" : r.soucis ? "Konica : " + r.soucis : "Konica",
+    r.soucis ? "Regardez l'écran de l'imprimante" : "La Konica est prête");
+  dessinerTableau();
 }
 
 function afficherVue() {
-  $("vue-jour").classList.toggle("actif", vue === "jour");
-  $("vue-patients").classList.toggle("actif", vue === "patients");
-  $("vue-examens").classList.toggle("actif", vue === "examens");
+  for (const v of ["jour", "patients", "examens", "classer"]) {
+    $("vue-" + v).classList.toggle("actif", vue === v);
+    $("vue-" + v).setAttribute("aria-selected", vue === v);
+  }
   $("tableau").hidden = vue !== "jour";
   $("patients").hidden = vue !== "patients";
   $("table-examens").hidden = vue !== "examens";
+  $("a-classer").hidden = vue !== "classer";
+  $("outils-liste").hidden = vue === "classer";
+  $("periode").hidden = $("tri").hidden = vue === "jour";  // sans effet sur les scanners du jour
+  $("jour-nav").hidden = $("filtres").hidden = vue !== "jour";
+  const avecDetail = vue === "patients" || vue === "examens";
+  $("detail").hidden = !avecDetail;
+  $("accueil").classList.toggle("avec-detail", avecDetail);
+  afficherRappel();
   if (vue === "jour") {
-    $("detail").hidden = true;
     afficherTableau();
   } else if (vue === "patients") {
     afficherPatients();
     const p = dossiers().find((x) => x.cle === patientChoisi);
-    $("detail").hidden = !p;
-    if (p) $("detail").innerHTML = dossierPatient(p);
-  } else {
+    poser($("detail"), p ? dossierPatient(p) : VIDE_DETAIL("un patient"));
+  } else if (vue === "examens") {
     afficher();
   }
 }
 
-$("vue-jour").onclick = () => { vue = "jour"; localStorage.setItem("filming.vue", vue); afficherVue(); };
+// Le dossier choisi repart du haut ; sur un ecran etroit il est sous la liste : on y descend.
+function montrerDetail() {
+  $("detail").scrollTop = 0;
+  if (matchMedia("(max-width: 1050px)").matches) $("detail").scrollIntoView();
+}
+
+function changerVue(v) { vue = v; localStorage.setItem("filming.vue", v); afficherVue(); }
+
+// Films et examens que l'application n'a pas su ranger : annonces partout, pas seulement en bas de page.
+function afficherRappel() {
+  const nf = films.filter((f) => !f.study_uid && !f.ris_id).length, ne = examensARelier().length;
+  $("nb-classer").textContent = nf + ne || "";
+  $("rappel-classer").hidden = !(nf + ne) || vue === "classer";
+  $("rappel-texte").textContent = [nf ? pl(nf, "film") : "", ne ? pl(ne, "examen") : ""].filter(Boolean).join(" et ") + (nf + ne > 1 ? " ne sont dans aucun dossier." : " n'est dans aucun dossier.");
+}
+
+for (const v of ["jour", "patients", "examens", "classer"]) $("vue-" + v).onclick = () => changerVue(v);
+$("vue-jour").addEventListener("click", () => { if (jourChoisi) allerAuJour(null); });
+$("aller-classer").onclick = () => changerVue("classer");
+document.querySelector(".onglets").addEventListener("keydown", (ev) => {
+  const l = [...document.querySelectorAll(".onglets button")], i = l.indexOf(document.activeElement);
+  const j = ev.key === "ArrowRight" ? i + 1 : ev.key === "ArrowLeft" ? i - 1 : -1;
+  if (i >= 0 && l[j]) l[j].focus();
+});
 document.addEventListener("livret-imprime", () => { if (vue === "jour") afficherTableau(); });
-$("vue-patients").onclick = () => { vue = "patients"; localStorage.setItem("filming.vue", vue); afficherVue(); };
-$("vue-examens").onclick = () => { vue = "examens"; localStorage.setItem("filming.vue", vue); afficherVue(); };
+$("filtres").addEventListener("click", (ev) => {
+  const f = ev.target.closest("[data-filtre]");
+  if (f) { filtreJour = f.dataset.filtre; dessinerTableau(); }
+});
+$("jour-avant").onclick = () => changerJour(-1);
+$("jour-apres").onclick = () => changerJour(1);
+$("jour-retour").onclick = () => allerAuJour(null);
+$("tableau").addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-partout]")) { $("periode").value = "tout"; changerVue("patients"); return; }
+  const l = ev.target.closest("tr[data-ouvrir]");
+  if (l && !ev.target.closest("a, button") && !String(getSelection())) location.href = lienCR(l.dataset.ouvrir);
+});
 $("patients").addEventListener("click", (ev) => {
   const d = ev.target.closest("[data-patient]");
-  if (d) { patientChoisi = d.dataset.patient; afficherVue(); }
-});
-$("patients").addEventListener("keydown", (ev) => {
-  const d = ev.target.closest("[data-patient]");
-  if (d && ev.key === "Enter") { patientChoisi = d.dataset.patient; afficherVue(); }
+  if (d) { patientChoisi = d.dataset.patient; afficherVue(); montrerDetail(); }
 });
 $("detail").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-ouvrir-examen]");
-  if (b) { choisi = b.dataset.ouvrirExamen; vue = "examens"; afficherVue(); }
+  if (b) { choisi = b.dataset.ouvrirExamen; changerVue("examens"); return; }
+  const c = ev.target.closest("[data-confirmer]");
+  if (c) confirmer(c.dataset.confirmer);
 });
 
 async function confirmer(uid) {
@@ -353,14 +493,13 @@ function proposition(f) {
 function luSurFilm(f) {
   if (!f.lu_le) return `<div class="secondaire">Lecture du nom en cours…</div>`;
   if (!f.nom_lu) return `<div class="secondaire">Nom illisible sur le film</div>`;
-  return `<div class="lu">Lu : <strong>${texte(f.nom_lu)}</strong>${f.naissance_lu ? " · né(e) le " + dateDicom(f.naissance_lu) : ""}</div>`;
+  return `<div>Lu : <strong>${texte(f.nom_lu)}</strong>${f.naissance_lu ? " · né(e) le " + dateDicom(f.naissance_lu) : ""}</div>`;
 }
 
 function afficherFilms() {
   const zone = $("films");
   // A classer = ni examen, ni demande BMVie : les autres sont deja dans un dossier patient.
   const libres = films.filter((f) => !f.study_uid && !f.ris_id);
-  $("nb-a-classer").textContent = libres.length || "";
   const sig = JSON.stringify([libres.map((f) => [f.id, f.lu_le, f.propose_uid, f.propose_motif]),
     examens.map((e) => [e.study_uid, e.patient_nom])]);
   if (sig === signatureFilms) return;  // evite de refermer un menu ouvert
@@ -373,22 +512,22 @@ function afficherFilms() {
       + (f.nom_lu ? f.nom_lu + (f.naissance_lu ? " (né(e) le " + dateDicom(f.naissance_lu) + ")" : "") : "Nom non lu");
     (parJour[cle] ||= []).push(f);
   }
-  zone.innerHTML = Object.entries(parJour).map(([jour, l]) => `<div class="jour">${texte(jour)} · ${l.length} film(s)
-      ${boutonFilms(l, l.length > 1 ? `Rattacher les ${l.length} films à un dossier` : "Rattacher à un dossier", "principal")}</div>
+  zone.innerHTML = Object.entries(parJour).map(([jour, l]) => `<div class="lot"><div class="tete"><h3>${texte(jour)}</h3><span class="secondaire">${pl(l.length, "film")}</span>
+      <span class="espace"></span>${boutonFilms(l, l.length > 1 ? `Ranger les ${l.length} films` : "Ranger ce film", "principal")}</div>
     <div class="films">${l.map((f) => {
-      const p = proposition(f);
-      return `<div class="film libre">
-        <a href="/api/films/${encodeURIComponent(f.id)}.png" target="_blank" title="Ouvrir le film en grand">
-          <img src="/api/films/${encodeURIComponent(f.id)}.png" alt="Film du ${heureIso(f.recu_le)}" loading="lazy"></a>
-        <div>${heureIso(f.recu_le)}</div>
+      const p = proposition(f), u = encodeURIComponent(f.id);
+      return `<div class="film">
+        <a href="/api/films/${u}.png" target="_blank" title="Ouvrir le film en grand">
+          <img src="/api/films/${u}/vignette.png" alt="Film reçu ${heureIso(f.recu_le)}" loading="lazy"></a>
+        <span>${heureIso(f.recu_le)}</span>
         ${luSurFilm(f)}
-        ${p ? `<div class="proposition">Proposé : <strong>${texte(p.patient_nom || "Sans nom")}</strong> · ${texte(p.patient_id)}
-            <br><span class="secondaire">${texte(f.propose_motif || "")}</span>
-            <button data-film="${texte(f.id)}" data-examen="${texte(p.study_uid)}">Confirmer</button></div>`
-          : `<div class="proposition secondaire">${texte(f.propose_motif || "En attente de l'examen")}.</div>`}
-        ${l.length > 1 ? boutonFilms([f], "Celui-ci seulement", "lien") : ""}
+        ${p ? `<div class="proposition"><span>Peut-être <strong>${texte(p.patient_nom || "Sans nom")}</strong>, ID ${texte(p.patient_id)}</span>
+            <span class="secondaire">${texte(f.propose_motif || "")}</span>
+            <button class="petit" data-film="${texte(f.id)}" data-examen="${texte(p.study_uid)}">${ic("coche")}C'est ce patient</button></div>`
+          : f.propose_motif ? `<div class="secondaire">${texte(f.propose_motif)}.</div>` : ""}
+        ${l.length > 1 ? boutonFilms([f], "Ranger celui-ci seul", "lien") : ""}
       </div>`;
-    }).join("")}</div>`).join("");
+    }).join("")}</div></div>`).join("");
 }
 
 async function rattacher(film, uid) {
@@ -407,19 +546,22 @@ async function rattacher(film, uid) {
   await charger();
 }
 
-function afficherARelier() {
+function examensARelier() {
   // 30 derniers jours, sauf ceux detaches expres.
   const limite = Date.now() - 30 * 86400000;
-  const l = examens.filter((e) => !e.ris_id && e.reception === "terminee" && e.ris_motif !== "détaché à la main"
+  return examens.filter((e) => !e.ris_id && e.reception === "terminee" && e.ris_motif !== "détaché à la main"
     && new Date(e.premiere_image) >= limite);
+}
+
+function afficherARelier() {
+  const l = examensARelier();
   $("examens-a-relier").hidden = !l.length;
-  $("nb-a-relier").textContent = l.length || "";
   const sig = JSON.stringify(l.map((e) => [e.study_uid, e.nb_images, e.nb_ajouts]));
   if (sig === signatureRelier) return;  // pas de bouton redessine sous la souris
   signatureRelier = sig;
   $("liste-a-relier").innerHTML = l.map((e) => `<div class="ra-ligne"><div><strong>${texte(e.patient_nom || "Sans nom")}</strong>
-      <div class="secondaire">${texte(e.description || "Examen")} · reçu le ${heureIso(e.premiere_image)} · ${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} Myrian` : ""}</div></div>
-      <button data-relier-examen="${texte(e.study_uid)}">Relier à une demande BMVie</button></div>`).join("");
+      <div class="secondaire">${texte(e.description || "Examen")} · reçu ${heureIso(e.premiere_image)} · ${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} Myrian` : ""}</div></div>
+      <button class="principal" data-relier-examen="${texte(e.study_uid)}">Trouver sa demande BMVie</button></div>`).join("");
 }
 
 $("films").addEventListener("click", (ev) => {
@@ -432,48 +574,47 @@ for (const id of ["recherche", "periode", "tri"]) {
 
 async function charger() {
   try {
-    const [etat, liste] = await Promise.all([
+    const [et, liste] = await Promise.all([
       fetch("/api/etat").then((r) => r.json()),
       fetch("/api/examens").then((r) => r.json()),
     ]);
     examens = liste;
     films = await fetch("/api/films").then((r) => r.json());
     demandes = await fetch("/api/demandes").then((r) => r.json());
-    $("centre").textContent = etat.centre;
-    $("version").textContent = `Version ${etat.version.version}${etat.version.empreinte ? " · " + etat.version.empreinte : " · poste de développement"}`;
-    const rec = $("reception");
-    rec.textContent = etat.orthanc_disponible ? `Réception active · ${etat.aet} : ${etat.port_dicom}` : "Réception arrêtée";
-    rec.className = "pastille " + (etat.orthanc_disponible && !etat.disque.reception_bloquee ? "ok" : "ko");
+    $("centre").textContent = et.centre;
+    $("version").textContent = `Version ${et.version.version}${et.version.empreinte ? " · " + et.version.empreinte : " · poste de développement"}`;
+    const recoit = et.orthanc_disponible && !et.disque.reception_bloquee;
+    service("reception", recoit ? "ok" : "ko", recoit ? "Réception" : et.orthanc_disponible ? "Disque plein" : "Réception arrêtée",
+      `${recoit ? "Prêt à recevoir. " : ""}Destination à régler sur le scanner et sur Myrian : ${et.aet}, port ${et.port_dicom}`);
+    const ris = et.ris && et.ris.erreur !== "désactivé" ? et.ris : null;
+    service("bmvie", ris && ris.ok ? "ok" : "souci", !ris ? "" : ris.ok ? "BMVie" : "BMVie ne répond pas",
+      !ris ? "" : ris.ok ? `Patients et comptes rendus lus ${heureIso(ris.le).toLowerCase()}` : "Les nouveaux patients et comptes rendus n'arrivent plus. Nouvel essai automatique.");
 
-    const d = etat.disque;
-    $("disque").className = "disque " + d.niveau;
-    $("jauge").style.width = Math.max(2, Math.min(100, (d.libre_go / d.total_go) * 100)) + "%";
-    $("disque-texte").textContent = `${d.libre_go} Go libres`;
+    const d = et.disque;
+    $("disque").textContent = `${Math.round(d.libre_go)} Go libres`;
 
     const msgs = [];
     let couleur = "orange";
-    if (!etat.orthanc_disponible) { msgs.push("Le service de réception (Orthanc VITAFILM) ne répond pas : le scanner ne peut pas envoyer."); couleur = "rouge"; }
+    if (!et.orthanc_disponible) { msgs.push("Le service de réception (Orthanc VITAFILM) ne répond pas : le scanner ne peut pas envoyer."); couleur = "rouge"; }
     if (d.niveau === "refus") { msgs.push(`Disque presque plein (${d.libre_go} Go) : les nouvelles images sont refusées.`); couleur = "rouge"; }
     else if (d.niveau === "alerte") msgs.push(`Espace disque faible : ${d.libre_go} Go libres (alerte sous ${d.alerte_go} Go).`);
-    if (etat.a_relever.length) msgs.push("Configuration à compléter : " + etat.a_relever.join(", ") + ".");
+    $("config").textContent = et.a_relever.length ? "Réglages à compléter : " + et.a_relever.join(", ") : "";
     const b = $("bandeau");
     b.hidden = !msgs.length;
     b.className = "bandeau " + couleur;
-    b.innerHTML = msgs.map((m) => `<p>${texte(m)}</p>`).join("");
+    b.innerHTML = msgs.map((m) => `<p>${ic("alerte")} ${texte(m)}</p>`).join("");
     afficherVue();
     afficherFilms();
     afficherARelier();
   } catch (err) {
-    $("reception").textContent = "Application injoignable";
-    $("reception").className = "pastille ko";
+    service("reception", "ko", "Application injoignable");
   }
 }
 
 $("examens").addEventListener("click", (ev) => {
   const tr = ev.target.closest("tr[data-uid]");
-  if (tr) { choisi = tr.dataset.uid; afficher(); }
+  if (tr) { choisi = tr.dataset.uid; afficher(); montrerDetail(); }
 });
-afficherVue();
 $("examens").addEventListener("keydown", (ev) => {
   const tr = ev.target.closest("tr[data-uid]");
   if (!tr) return;
@@ -482,5 +623,8 @@ $("examens").addEventListener("keydown", (ev) => {
   if (ev.key === "ArrowUp" && tr.previousElementSibling) { ev.preventDefault(); tr.previousElementSibling.focus(); }
 });
 
+afficherVue();
 charger();
+chargerKonica();
 setInterval(charger, 3000);
+setInterval(chargerKonica, 60000);

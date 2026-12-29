@@ -62,7 +62,7 @@ def essai_complet(fichier_config: Path, tmp: Path, visuels: Path | None = None) 
                 raise RuntimeError(f"{url.replace(UID, 'essai')} : code {r.status_code}")
             return r
 
-        for url in ("/", "/static/compte_rendu.html", "/api/etat", "/api/tableau", f"/api/examens/{UID}/composition",
+        for url in ("/", "/static/compte_rendu.html", "/static/planches.html", "/static/commun.js", "/static/logo.png", "/api/etat", "/api/tableau", f"/api/examens/{UID}/composition",
                     f"/api/examens/{UID}/compte-rendu", f"/api/examens/{UID}/livret/plan"):
             lire(url)
         a4 = PdfReader(io.BytesIO(lire(f"/api/examens/{UID}/livret.pdf?mode=lecture").content))

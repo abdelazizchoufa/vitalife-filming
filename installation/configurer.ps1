@@ -106,6 +106,7 @@ if (-not $SansImprimante) {
     $file = Lire-Config "c.imprimante"
     $ipImp = Demander "Adresse IP de la Konica" "192.168.1.240"
     Tester $ipImp "imprimante" | Out-Null
+    Regler "imprimante" "ip" $ipImp
     $pilote = "KONICA MINOLTA Universal PCL"
     if (-not (Get-PrinterDriver -Name $pilote -ErrorAction SilentlyContinue)) {
         $inf = Get-ChildItem "$(Split-Path -Parent $racine)\pilote_konica" -Filter *.inf -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
