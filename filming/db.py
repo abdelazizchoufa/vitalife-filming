@@ -206,6 +206,9 @@ class Base:
         cols = list(e)
         maj = ",".join(f"{c}=excluded.{c}" for c in cols if c != "study_uid")
         with self.verrou:
+            if e.get("nb_images"):  # examen supprime qui recoit de nouvelles images : il revient a l'ecran
+                self.cx.execute("UPDATE examens SET corbeille=NULL, corbeille_par=NULL WHERE study_uid=? "
+                                "AND corbeille IS NOT NULL AND nb_images < ?", (e["study_uid"], e["nb_images"]))
             self.cx.execute(
                 f"INSERT INTO examens({','.join(cols)}) VALUES ({','.join('?' * len(cols))}) "
                 f"ON CONFLICT(study_uid) DO UPDATE SET {maj}",
@@ -275,7 +278,7 @@ class Base:
             if nom not in cols:
                 self.cx.execute(f"ALTER TABLE demandes ADD COLUMN {nom} TEXT")
         cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(examens)")}
-        for nom in ("ris_id", "type_examen", "ris_motif"):
+        for nom in ("ris_id", "type_examen", "ris_motif", "corbeille", "corbeille_par"):
             if nom not in cols:
                 self.cx.execute(f"ALTER TABLE examens ADD COLUMN {nom} TEXT")
         cols = {r["name"] for r in self.cx.execute("PRAGMA table_info(comptes_rendus)")}
@@ -421,7 +424,8 @@ class Base:
     # -- films recus du scanner (impression virtuelle) ----------------------
     def films_a_traiter(self) -> list[dict]:
         return [dict(r) for r in self.cx.execute(
-            "SELECT * FROM films WHERE lu_le IS NULL OR study_uid IS NULL ORDER BY recu_le")]
+            "SELECT * FROM films WHERE (lu_le IS NULL OR study_uid IS NULL) "
+            "AND (corbeille IS NULL OR ris_id IS NOT NULL) ORDER BY recu_le")]  # supprime de « A classer » : on n'y touche plus
 
     def enregistrer_lecture(self, ident: str, nom: str | None, naissance: str | None, etat: str) -> None:
         with self.verrou:
@@ -466,12 +470,21 @@ class Base:
             self.cx.execute("UPDATE films SET reglages=? WHERE id=?",
                             (json.dumps(reglages) if reglages else None, ident))
 
+    def regler_images(self, images: list[tuple[str, dict | None]]) -> None:
+        """images : [(ref, reglages)], ref = "f:<film>" ou "a:<image ajoutee>". Tout ou rien."""
+        with self.transaction():
+            for ref, reglages in images:
+                table, ident = ("films", ref[2:]) if ref.startswith("f:") else ("ajouts", int(ref[2:]))
+                self.cx.execute(f"UPDATE {table} SET reglages=? WHERE id=?",
+                                (json.dumps(reglages) if reglages else None, ident))
+
     def corbeille(self, table: str, ident, utilisateur: str | None, restaurer: bool = False) -> None:
-        """Met un film ou une image Myrian a la corbeille (ou l'en sort). Rien n'est efface."""
-        if table not in ("films", "ajouts"):
+        """Met un film, une image Myrian ou un examen a la corbeille (ou l'en sort). Rien n'est efface."""
+        if table not in ("films", "ajouts", "examens"):
             raise ValueError(table)
+        cle = "study_uid" if table == "examens" else "id"
         with self.verrou:
-            self.cx.execute(f"UPDATE {table} SET corbeille=?, corbeille_par=? WHERE id=?",
+            self.cx.execute(f"UPDATE {table} SET corbeille=?, corbeille_par=? WHERE {cle}=?",
                             (None if restaurer else datetime.now().isoformat(timespec="seconds"),
                              None if restaurer else (utilisateur or None), ident))
 
@@ -490,6 +503,8 @@ class Base:
                     "INSERT OR IGNORE INTO ajouts(study_uid,instance_id,source,recu_le) VALUES (?,?,?,?)",
                     (study_uid, im["instance_id"], im.get("source"), maintenant()))
                 n += c.rowcount
+            if n:  # examen supprime qui recoit de nouvelles images : il revient a l'ecran
+                self.cx.execute("UPDATE examens SET corbeille=NULL, corbeille_par=NULL WHERE study_uid=?", (study_uid,))
         return n
 
     def ajouts(self, study_uid: str) -> list[dict]:

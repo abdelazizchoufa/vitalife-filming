@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 # A changer a chaque publication (affiche en bas de l'accueil et dans la verification).
-VERSION = "2026.12.28"
+VERSION = "2026.12.29"
 
 
 def version_installee() -> dict:

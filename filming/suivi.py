@@ -360,7 +360,7 @@ class Suivi:
         if not demandes:
             return
         for e in self.base.examens(500):
-            if (e.get("ris_id") and e.get("type_examen")) or e.get("ris_motif") == DETACHE:
+            if (e.get("ris_id") and e.get("type_examen")) or e.get("ris_motif") == DETACHE or e.get("corbeille"):
                 continue
             d, motif = demande_pour_examen(e, demandes)
             if d:

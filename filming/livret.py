@@ -21,6 +21,7 @@ from pathlib import Path
 
 from PIL import Image
 from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+from reportlab import rl_config
 from reportlab.graphics.barcode import code128
 from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.pagesizes import A3, A4, landscape
@@ -35,6 +36,8 @@ MODELE = RACINE / "config" / "livret"
 POLICES = Path("C:/Windows/Fonts")
 BLEU = HexColor("#1f5fa8")
 L, H = A4
+log = logging.getLogger("filming.livret")
+rl_config.useA85 = 0  # images en binaire : ce codage en texte prenait 2 s par page et 25 % de place
 MARGE_SURE = 17  # 6 mm : rien d'utile dans la zone que l'imprimante ne peut pas imprimer
 
 
@@ -65,11 +68,15 @@ def _polices() -> dict:
     return out
 
 
+# Signes doubles colles par Word : deux vraies lettres, lisibles dans toutes les polices.
+LIGATURES = {0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl", 0xFB03: "ffi", 0xFB04: "ffl"}
+
+
 def balises(texte: str) -> str:
     """Mise en forme simple de l'editeur -> balises du PDF :
     **gras**, //italique//, __souligne__ (le reste est echappe)."""
     from xml.sax.saxutils import escape
-    t = escape(texte)
+    t = escape(texte.translate(LIGATURES))
     t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
     t = re.sub(r"//(.+?)//", r"<i>\1</i>", t)
     t = re.sub(r"__(.+?)__", r"<u>\1</u>", t)
@@ -376,6 +383,8 @@ def page_image(c, ctx, image: Path, n: int, total: int, P):
     c.drawCentredString(L / 2, 19, f"{n}/{total}")
     # Film a l'echelle, centre, sans deformation, sur fond noir
     zx, zy, zl, zh = MARGE_SURE, 34, L - 2 * MARGE_SURE, H - 34 - 36
+    if callable(image):  # page composee : calculee ici, a la finesse voulue, une seule a la fois en memoire
+        image = image(ctx.get("dpi", 0))
     image, reglages = (image if isinstance(image, tuple) else (image, None))
     if isinstance(image, Image.Image):  # page d'images ajoutees (Myrian), deja rendue en memoire
         _dessiner_page(c, ctx, image, zx, zy, zl, zh)
@@ -393,7 +402,21 @@ def _dessiner_page(c, ctx, im, zx, zy, zl, zh):
     c.rect(zx + (zl - w) / 2, zy + (zh - h) / 2, w, h, stroke=0, fill=1)
     img = im.convert("L") if im.mode not in ("L", "RGB") else im
     img = courbe_papier(img, float(ctx["centre"].get("gamma_films", 1.0)))
+    if ctx.get("dpi"):
+        img = image_impression(img, w, h, ctx["dpi"])
     c.drawImage(ImageReader(img), zx + (zl - w) / 2, zy + (zh - h) / 2, w, h)
+
+
+def image_impression(im, w: float, h: float, dpi: float) -> io.BytesIO:
+    """Copie a la finesse exacte de l'imprimante (w, h en points). Sinon c'est elle qui agrandit
+    l'image, sans lissage. JPEG tres peu compresse : un livret entier doit tenir dans sa limite."""
+    cible = (max(1, round(w * dpi / 72)), max(1, round(h * dpi / 72)))
+    if im.size != cible:
+        im = im.resize(cible, Image.Resampling.LANCZOS)
+    tampon = io.BytesIO()
+    im.save(tampon, "JPEG", quality=95, subsampling=0)
+    tampon.seek(0)
+    return tampon
 
 
 def appliquer_reglages(im, r: dict | None):
@@ -488,12 +511,12 @@ def nb_pages_cr(base, examen: dict, cr: dict | None, centre: dict) -> int:
 
 
 def lecture(base, examen: dict, cr: dict | None, images: list[Path], centre: dict,
-            valide: bool) -> bytes:
-    """PDF A4, pages dans l'ordre de lecture."""
+            valide: bool, dpi: float = 0) -> bytes:
+    """PDF A4, pages dans l'ordre de lecture. dpi : finesse des images pour le papier (0 : ecran)."""
     if not images:
         raise ErreurLivret("Aucun film ni image ajoutée pour cet examen : le livret n'aurait pas d'images.")
     P = _polices()
-    ctx = contexte(base, examen, centre)
+    ctx = {**contexte(base, examen, centre), "dpi": dpi}
     mise = mise_en_page_cr(ctx, cr or {}, P)
     plan = pages_livret(images, len(mise[1]))
     tampon = io.BytesIO()
@@ -516,6 +539,19 @@ def lecture(base, examen: dict, cr: dict | None, images: list[Path], centre: dic
     return tampon.getvalue()
 
 
+def pour_impression(base, examen: dict, cr: dict | None, images: list, centre: dict, valide: bool,
+                    taille_max: int) -> bytes:
+    """Livret A3 impose, images a la finesse de l'imprimante (600 points par pouce) ; un livret
+    trop lourd pour elle est refait un peu moins fin plutot que refuse."""
+    marge = float(centre.get("marge_impression_mm", 0))
+    for finesse in (600, 400, 0):
+        pdf = imposer(lecture(base, examen, cr, images, centre, valide, finesse * echelle_imposition(marge)), marge)
+        if len(pdf) < taille_max:
+            break
+        log.info("Livret de %d Mo a %d points par pouce : trop lourd", len(pdf) // 2**20, finesse)
+    return pdf
+
+
 def ordre_imposition(n: int) -> list[tuple[int, int]]:
     """Livret pique a cheval : pour chaque face A3, (page gauche, page droite), 1-indexe.
     Feuille s : recto (n-2s, 2s+1), verso (2s+2, n-2s-1)."""
@@ -532,6 +568,12 @@ def nb_pages(pdf: bytes) -> int:
     return len(PdfReader(io.BytesIO(pdf)).pages)
 
 
+def echelle_imposition(marge_mm: float = 0.0) -> float:
+    LA3, HA3 = landscape(A3)
+    m = max(0.0, marge_mm) * 72 / 25.4
+    return min((LA3 - 2 * m) / LA3, (HA3 - 2 * m) / HA3)
+
+
 def imposer(pdf_a4: bytes, marge_mm: float = 0.0) -> bytes:
     """2 pages A4 cote a cote sur A3 paysage, dans l'ordre du livret plie.
     marge_mm : reduit la feuille entiere de facon uniforme et la centre, pour que
@@ -539,8 +581,7 @@ def imposer(pdf_a4: bytes, marge_mm: float = 0.0) -> bytes:
     lecteur = PdfReader(io.BytesIO(pdf_a4))
     pages = lecteur.pages
     LA3, HA3 = landscape(A3)
-    m = max(0.0, marge_mm) * 72 / 25.4
-    e = min((LA3 - 2 * m) / LA3, (HA3 - 2 * m) / HA3)
+    e = echelle_imposition(marge_mm)
     ox, oy = (LA3 - LA3 * e) / 2, (HA3 - HA3 * e) / 2
     sortie = PdfWriter()
     for gauche, droite in ordre_imposition(len(pages)):

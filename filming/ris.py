@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from .analyse import similarite
+from .analyse import normaliser_nom, similarite
 
 log = logging.getLogger("filming.ris")
 
@@ -196,6 +196,10 @@ def demande_pour_examen(examen: dict, demandes: list[dict]) -> tuple[dict | None
     par_nom = [d for d in meme_nom if d["naissance"] and d["naissance"] == naiss]
     if len(par_nom) == 1:
         return par_nom[0], "même nom et date de naissance"
+    if naiss and not par_nom:  # meme nom ecrit autrement (MOHAMED / MOHAMMED, BEN ALI / BENALI)
+        voisins = [d for d in proches if d["naissance"] == naiss and ressemblance_large(d["nom"], nom) >= 0.75]
+        if len(voisins) == 1:
+            return voisins[0], "même date de naissance, nom écrit autrement (à vérifier)"
     if len(meme_nom) == 1 and similarite(meme_nom[0]["nom"], nom) == 1:
         # Console du scanner saisie au format mois/jour : meme nom, date avec jour et mois inverses.
         # Seulement s'il n'existe AUCUN autre candidat du meme nom ce jour-la.
@@ -213,25 +217,98 @@ def date_inversee(a: str | None, b: str | None) -> bool:
     return a[:4] == b[:4] and a[4:6] == b[6:8] and a[6:8] == b[4:6]
 
 
-def demande_pour_film(film: dict, demandes: list[dict], similarite) -> dict | None:
-    """Avec date de naissance lue : nom + date. Sans date (certaines mises en page
-    n'impriment que le nom) : nom seul, a condition qu'UNE seule demande du jour
-    corresponde nettement."""
-    if not film.get("nom_lu"):
-        return None
+def date_presque(a: str | None, b: str | None) -> bool:
+    """Une seule faute de frappe (ou de lecture sur le film) : un chiffre faux, ou deux chiffres voisins inverses."""
+    if not a or not b or len(a) != 8 or len(b) != 8 or a == b:
+        return False
+    a, b = a[6:] + a[4:6] + a[:4], b[6:] + b[4:6] + b[:4]  # JJMMAAAA, comme on la tape
+    ecarts = [i for i in range(8) if a[i] != b[i]]
+    return len(ecarts) == 1 or (len(ecarts) == 2 and ecarts[1] == ecarts[0] + 1
+                                and a[ecarts[0]] == b[ecarts[1]] and a[ecarts[1]] == b[ecarts[0]])
+
+
+def ressemblance_large(a: str | None, b: str | None) -> float:
+    """Comme similarite, sans tenir compte des espaces ni de l'ordre des mots (BEN ALI / BENALI).
+    Reservee aux cas ou la date de naissance est deja la meme."""
+    from difflib import SequenceMatcher
+    from itertools import permutations
+    ma, mb = normaliser_nom(a).split(), normaliser_nom(b).split()
+    if not ma or not mb or len(ma) > 5 or len(mb) > 5:
+        return similarite(a, b)
+    if len(ma) < len(mb):
+        ma, mb = mb, ma
+    cibles = {"".join(mb), "".join(reversed(mb))}
+    return max([similarite(a, b)] + [SequenceMatcher(None, "".join(p), c).ratio()
+                                     for p in permutations(ma) for c in cibles])
+
+
+def _date_examen(jour: str, recu_le: str | None) -> bool:
+    """Date du jour de reception ou des 3 jours d'avant."""
+    try:
+        return 0 <= (datetime.fromisoformat(recu_le[:10]) - datetime.strptime(jour, "%Y%m%d")).days <= 3
+    except (TypeError, ValueError):
+        return False
+
+
+def _personne(d: dict) -> tuple:
+    return str(d.get("patient_bmvie") or ""), normaliser_nom(d.get("nom")), d.get("naissance") or ""
+
+
+def _jma(d: str | None) -> str:
+    return f"{d[6:]}/{d[4:6]}/{d[:4]}" if d and len(d) == 8 else "date absente"
+
+
+def chercher_demande(film: dict, demandes: list[dict], similarite=similarite) -> tuple[dict | None, bool, str]:
+    """-> (demande, sure, motif). Sure : le film y est range tout seul. Sinon simple proposition.
+
+    Sure si un SEUL patient du jour convient, avec :
+    - la meme date de naissance et un nom ressemblant (orthographes differentes d'un meme nom) ;
+    - ou le meme nom, et une date a une faute de frappe pres, ou jour et mois inverses ;
+    - ou le meme nom, quand le film ne porte pas de date de naissance.
+    Date vraiment differente : jamais range tout seul."""
+    nom, lue = film.get("nom_lu"), film.get("naissance_lu")
+    if not nom:
+        return None, False, "nom illisible sur le film"
     proches = [d for d in demandes if _meme_jour(d["date"], film.get("recu_le"))]
-    notes = sorted(((similarite(d["nom"], film["nom_lu"]), d) for d in proches), key=lambda x: -x[0])
-    if film.get("naissance_lu"):
-        bons = [d for s, d in notes if s >= 0.9 and d["naissance"] == film["naissance_lu"]]
-        if bons:
-            return bons[0]
-        meme_nom = [d for s, d in notes if s >= 0.9]
-        if len(meme_nom) == 1 and date_inversee(meme_nom[0]["naissance"], film["naissance_lu"]):
-            return meme_nom[0]
-        return None
-    if notes and notes[0][0] >= 0.9 and (len(notes) == 1 or notes[1][0] < 0.75):
-        return notes[0][1]
-    return None
+    if lue and _date_examen(lue, film.get("recu_le")) and not any(d["naissance"] == lue for d in proches):
+        lue = None  # date de l'examen imprimee sur le film, pas une date de naissance
+    notes = sorted(((similarite(d["nom"], nom), d) for d in proches), key=lambda x: -x[0])
+
+    def patients(l) -> int:
+        return len({_personne(d) for _, d in l})
+
+    if lue:
+        memes = sorted(((ressemblance_large(d["nom"], nom), d) for d in proches if d["naissance"] == lue),
+                       key=lambda x: -x[0])
+        bons = [x for x in memes if x[0] >= 0.75]
+        if patients(bons) == 1:
+            return bons[0][1], True, "nom et date de naissance concordent"
+        if bons:  # jumeaux : seulement si un des deux noms est exactement celui du film
+            exacts = [x for x in bons if similarite(x[1]["nom"], nom) == 1]
+            return (exacts or bons)[0][1], patients(exacts) == 1, "plusieurs patients nés le même jour, noms proches"
+        meme_nom = [x for x in notes if x[0] >= 0.9]
+        if patients(meme_nom) == 1:
+            d = meme_nom[0][1]
+            if date_inversee(d["naissance"], lue):
+                return d, True, "même nom ; jour et mois de naissance inversés sur le scanner"
+            if date_presque(d["naissance"], lue):
+                return d, True, "même nom ; un chiffre différent dans la date de naissance"
+        if memes and (not notes or notes[0][0] < 0.75):
+            return memes[0][1], False, "même date de naissance, mais nom différent"
+        if notes and notes[0][0] >= 0.75:
+            d = notes[0][1]
+            return d, False, (f"nom proche, mais né(e) le {_jma(lue)} sur le film et le {_jma(d['naissance'])} "
+                              "dans BMVie")
+    elif notes and notes[0][0] >= 0.75:
+        seul = patients([x for x in notes if x[0] >= 0.75]) == 1
+        return notes[0][1], seul and notes[0][0] >= 0.9, "pas de date de naissance sur le film"
+    return None, False, "aucune demande BMVie du jour ne correspond au nom lu"
+
+
+def demande_pour_film(film: dict, demandes: list[dict], similarite=similarite) -> dict | None:
+    """Demande ou ranger le film tout seul, ou None."""
+    d, sure, _ = chercher_demande(film, demandes, similarite)
+    return d if sure else None
 
 
 # --- Compte rendu redige dans BMVie (lecture seule) -------------------------------

@@ -84,6 +84,7 @@
           <button type="button" class="petit" id="compo-annuler" disabled title="Annuler la dernière modification (Ctrl+Z)"><i data-ic="annuler"></i>Annuler</button>
           <button type="button" class="petit" id="compo-defaut" title="Un film par page, puis les images Myrian par 4">Mise en page automatique</button>
           <button type="button" class="petit" id="compo-page-plus"><i data-ic="plus"></i>Ajouter une page</button>
+          <button type="button" class="petit" id="regler-toutes" title="Même luminosité et même contraste sur toutes les images, ou sur celles que vous cochez" hidden><i data-ic="reglage"></i>Régler les images</button>
         </div>
         <div id="aide-compo" aria-live="polite"></div>
       </div>
@@ -117,10 +118,13 @@
   <form method="dialog" class="ef-grille">
     <div class="ef-image"><div id="ef-cadre" class="ef-cadre"><img id="ef-img" alt="Aperçu de l'image"><div id="ef-rect" class="ef-rect" hidden></div></div></div>
     <div class="ef-outils">
-      <div><h2>Régler l'image</h2>
+      <div><h2>Régler <span id="ef-nom">l'image</span></h2>
       <p class="secondaire">Seule la copie imprimée change. L'image du scanner ou de Myrian reste intacte.</p></div>
       <label>Luminosité <output id="ef-lum-v"></output><input id="ef-lum" type="range" min="50" max="150" step="1"></label>
       <label>Contraste <output id="ef-con-v"></output><input id="ef-con" type="range" min="50" max="200" step="1"></label>
+      <div class="groupe" id="ef-autres"><div class="ef-titre"><strong title="Même luminosité et même contraste sur les images cochées">Appliquer aussi à</strong>
+        <button type="button" class="petit" id="ef-toutes">Toutes</button></div>
+        <div id="ef-liste" class="ef-liste"></div></div>
       <div class="groupe"><strong>Tourner</strong><div class="ef-ligne">
         <button type="button" class="petit" id="ef-gauche" title="Quart de tour à gauche"><i data-ic="gauche"></i>À gauche</button>
         <button type="button" class="petit" id="ef-droite" title="Quart de tour à droite"><i data-ic="droite"></i>À droite</button></div></div>

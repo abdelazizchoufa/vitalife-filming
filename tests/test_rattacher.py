@@ -86,3 +86,42 @@ def test_erreurs_claires(client):
     assert c.post("/api/films/rattacher", json={"films": ["absent"], "vers": None}).status_code == 404
     assert c.post("/api/examens/7.7.1/demande", json={"ris_id": "0"}).status_code == 404
     assert c.post("/api/demandes/chercher", json={"jour": "2026-12-15"}).status_code == 400  # BMVie non configure
+
+
+def test_supprimer_de_a_classer(client):
+    c, base, suivi = client
+    url = "/api/a-classer/supprimer"
+    assert c.post(url, json={"films": ["ra0", "ra1"], "examens": ["7.7.1"]}).status_code == 200
+    assert {f["id"] for f in c.get("/api/films").json() if f["corbeille"]} == {"ra0", "ra1"}
+    assert c.get("/api/examens").json()[0]["corbeille"]
+    from datetime import date
+    assert "7.7.1" not in [x["uid"] for x in c.get("/api/tableau").json()["lignes"]]
+    # l'automatique ne ressort ni ne range un element supprime, meme s'il ressemble a un patient du jour
+    base.enregistrer_lecture("ra0", "TEST FILMING", "19900201", "ok")
+    base.upsert_examen({"study_uid": "7.7.1", "orthanc_id": "o", "patient_nom": "TEST^FILMING", "naissance": "19900201"})
+    suivi._lier_ris()
+    suivi._classer()
+    assert base.film("ra0")["ris_id"] is None and base.examen("7.7.1")["ris_id"] is None
+    # remis : de nouveau pris en charge
+    assert c.post(url, json={"films": ["ra0"], "examens": ["7.7.1"], "restaurer": True}).status_code == 200
+    suivi._lier_ris()
+    assert base.film("ra0")["ris_id"] == "800001" and base.examen("7.7.1")["ris_id"] == "800001"
+    # deja range : refuse, rien n'est supprime
+    assert c.post(url, json={"films": ["ra0", "ra2"]}).status_code == 409
+    assert not base.film("ra2")["corbeille"] and not base.film("ra0")["corbeille"]
+    assert c.post(url, json={"films": ["inconnu"]}).status_code == 404 and c.post(url, json={}).status_code == 404
+
+
+def test_examen_supprime_revient_si_nouvelles_images(client):
+    c, base, _ = client
+    ex = {"study_uid": "7.7.1", "orthanc_id": "o"}
+    base.upsert_examen({**ex, "nb_images": 10})
+    c.post("/api/a-classer/supprimer", json={"examens": ["7.7.1"]})
+    base.upsert_examen({**ex, "nb_images": 10})
+    assert base.examen("7.7.1")["corbeille"]
+    base.upsert_examen({**ex, "nb_images": 12})
+    assert not base.examen("7.7.1")["corbeille"]
+    c.post("/api/a-classer/supprimer", json={"examens": ["7.7.1"]})
+    base.ajouter_images("7.7.1", [{"instance_id": "im-nouvelle", "source": "image"}])
+    assert not base.examen("7.7.1")["corbeille"]
+    base.cx.execute("DELETE FROM ajouts WHERE instance_id='im-nouvelle'")

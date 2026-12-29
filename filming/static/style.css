@@ -256,6 +256,8 @@ button.patient:focus-visible { box-shadow: inset 0 0 0 3px var(--anneau); }
 .ra-outils label { display: inline-flex; align-items: center; gap: .5rem; }
 .ra-liste { max-height: 50vh; overflow: auto; border-top: 1px solid var(--ligne); }
 .ra-ligne { display: flex; align-items: center; gap: 1rem; padding: .75rem .6rem; border-bottom: 1px solid var(--ligne); }
+.supprimes { margin-top: 1.5rem; }
+.supprimes summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
 .ra-ligne > div:first-child { flex: 1; min-width: 0; }
 .ra-proche { background: var(--vert-fond); border-radius: 8px; }
 button.ra-attention, button.ra-attention:hover { background: var(--orange); color: var(--carte); border-color: var(--orange); }

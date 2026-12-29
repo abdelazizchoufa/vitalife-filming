@@ -435,7 +435,7 @@ function changerVue(v) { vue = v; localStorage.setItem("filming.vue", v); affich
 
 // Films et examens que l'application n'a pas su ranger : annonces partout, pas seulement en bas de page.
 function afficherRappel() {
-  const nf = films.filter((f) => !f.study_uid && !f.ris_id).length, ne = examensARelier().length;
+  const nf = filmsSansDossier().length, ne = examensARelier().length;
   $("nb-classer").textContent = nf + ne || "";
   $("rappel-classer").hidden = !(nf + ne) || vue === "classer";
   $("rappel-texte").textContent = [nf ? pl(nf, "film") : "", ne ? pl(ne, "examen") : ""].filter(Boolean).join(" et ") + (nf + ne > 1 ? " ne sont dans aucun dossier." : " n'est dans aucun dossier.");
@@ -484,9 +484,17 @@ let films = [];
 let demandes = [];
 let signatureFilms = "";
 let signatureRelier = "";
+let examensSupprimes = [];
+let signatureSupprimes = "";
+// Ni examen, ni demande BMVie, ni supprime : a classer.
+const filmsSansDossier = () => films.filter((f) => !f.study_uid && !f.ris_id && !f.corbeille);
 
 function proposition(f) {
-  // Proposition calculee par le serveur (nom + date de naissance lus sur le film).
+  // Proposition calculee par le serveur (nom + date de naissance lus sur le film) : examen recu, ou demande BMVie.
+  if (f.propose_uid?.startsWith("ris:")) {
+    const d = demandes.find((x) => "ris:" + x.id === f.propose_uid);
+    return d ? { study_uid: f.propose_uid, patient_nom: d.nom, patient_id: d.patient_bmvie, examen: d.libelle } : null;
+  }
   return f.propose_uid ? examens.find((e) => e.study_uid === f.propose_uid) || null : null;
 }
 
@@ -498,10 +506,9 @@ function luSurFilm(f) {
 
 function afficherFilms() {
   const zone = $("films");
-  // A classer = ni examen, ni demande BMVie : les autres sont deja dans un dossier patient.
-  const libres = films.filter((f) => !f.study_uid && !f.ris_id);
+  const libres = filmsSansDossier();
   const sig = JSON.stringify([libres.map((f) => [f.id, f.lu_le, f.propose_uid, f.propose_motif]),
-    examens.map((e) => [e.study_uid, e.patient_nom])]);
+    examens.map((e) => [e.study_uid, e.patient_nom]), demandes.length]);
   if (sig === signatureFilms) return;  // evite de refermer un menu ouvert
   signatureFilms = sig;
   if (!libres.length) { zone.innerHTML = `<p class="vide">Aucun film à classer.</p>`; return; }
@@ -513,7 +520,7 @@ function afficherFilms() {
     (parJour[cle] ||= []).push(f);
   }
   zone.innerHTML = Object.entries(parJour).map(([jour, l]) => `<div class="lot"><div class="tete"><h3>${texte(jour)}</h3><span class="secondaire">${pl(l.length, "film")}</span>
-      <span class="espace"></span>${boutonFilms(l, l.length > 1 ? `Ranger les ${l.length} films` : "Ranger ce film", "principal")}</div>
+      <span class="espace"></span>${boutonFilms(l, l.length > 1 ? `Ranger les ${l.length} films` : "Ranger ce film", "principal")}${boutonSupprimer("films", l.map((f) => f.id), l.length > 1 ? "Tout supprimer" : "Supprimer")}</div>
     <div class="films">${l.map((f) => {
       const p = proposition(f), u = encodeURIComponent(f.id);
       return `<div class="film">
@@ -521,11 +528,11 @@ function afficherFilms() {
           <img src="/api/films/${u}/vignette.png" alt="Film reçu ${heureIso(f.recu_le)}" loading="lazy"></a>
         <span>${heureIso(f.recu_le)}</span>
         ${luSurFilm(f)}
-        ${p ? `<div class="proposition"><span>Peut-être <strong>${texte(p.patient_nom || "Sans nom")}</strong>, ID ${texte(p.patient_id)}</span>
+        ${p ? `<div class="proposition"><span>Peut-être <strong>${texte(p.patient_nom || "Sans nom")}</strong>, ID ${texte(p.patient_id)}${p.examen ? " · " + texte(p.examen) : ""}</span>
             <span class="secondaire">${texte(f.propose_motif || "")}</span>
             <button class="petit" data-film="${texte(f.id)}" data-examen="${texte(p.study_uid)}">${ic("coche")}C'est ce patient</button></div>`
           : f.propose_motif ? `<div class="secondaire">${texte(f.propose_motif)}.</div>` : ""}
-        ${l.length > 1 ? boutonFilms([f], "Ranger celui-ci seul", "lien") : ""}
+        ${l.length > 1 ? boutonFilms([f], "Ranger celui-ci seul", "lien") + boutonSupprimer("films", [f.id], "Supprimer celui-ci", "lien") : ""}
       </div>`;
     }).join("")}</div></div>`).join("");
 }
@@ -561,8 +568,50 @@ function afficherARelier() {
   signatureRelier = sig;
   $("liste-a-relier").innerHTML = l.map((e) => `<div class="ra-ligne"><div><strong>${texte(e.patient_nom || "Sans nom")}</strong>
       <div class="secondaire">${texte(e.description || "Examen")} · reçu ${heureIso(e.premiere_image)} · ${e.nb_images} images${e.nb_ajouts ? ` · ${e.nb_ajouts} Myrian` : ""}</div></div>
-      <button class="principal" data-relier-examen="${texte(e.study_uid)}">Trouver sa demande BMVie</button></div>`).join("");
+      <button class="principal" data-relier-examen="${texte(e.study_uid)}">Trouver sa demande BMVie</button>${boutonSupprimer("examens", [e.study_uid], "Supprimer")}</div>`).join("");
 }
+
+function boutonSupprimer(type, ids, libelle, classe) {
+  return `<button type="button" class="${classe || "discret"}" data-supprimer="${type}" data-ids="${texte(ids.join(","))}">${classe ? "" : ic("corbeille")}${libelle}</button>`;
+}
+
+function afficherSupprimes() {
+  const fs = films.filter((f) => f.corbeille && !f.study_uid && !f.ris_id);
+  const l = [
+    ...fs.map((f) => ({ type: "films", id: f.id, nom: f.nom_lu || "Nom non lu", quoi: "Film", recu: f.recu_le, le: f.corbeille })),
+    ...examensSupprimes.map((e) => ({ type: "examens", id: e.study_uid, nom: e.patient_nom || "Sans nom", quoi: `Examen, ${e.nb_images} images`, recu: e.premiere_image, le: e.corbeille })),
+  ].sort((a, b) => b.le.localeCompare(a.le));
+  const sig = JSON.stringify(l.map((x) => [x.id, x.le]));
+  if (sig === signatureSupprimes) return;
+  signatureSupprimes = sig;
+  $("supprimes").hidden = !l.length;
+  $("nb-supprimes").textContent = l.length;
+  $("liste-supprimes").innerHTML = l.map((x) => `<div class="ra-ligne"><div><strong>${texte(x.nom)}</strong>
+      <div class="secondaire">${x.quoi} · reçu ${heureIso(x.recu)}</div></div>
+      <button type="button" data-remettre="${x.type}" data-ids="${texte(x.id)}">Remettre</button></div>`).join("");
+}
+
+// Reversible : pas de question avant, mais « Supprimés » en bas de l'onglet permet de remettre.
+$("a-classer").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-supprimer], [data-remettre]");
+  if (!b) return;
+  const restaurer = Boolean(b.dataset.remettre), type = b.dataset.supprimer || b.dataset.remettre, ids = b.dataset.ids.split(",");
+  b.disabled = true;
+  try {
+    const r = await fetch("/api/a-classer/supprimer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [type]: ids, restaurer, utilisateur: localStorage.getItem("filming.utilisateur") || "manipulateur" }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Erreur ${r.status}`);
+    const n = type === "films" ? pl(ids.length, "film") : "Examen";
+    toastLivret(restaurer ? `${n} de nouveau dans « À classer ».`
+      : `${n} supprimé${ids.length > 1 ? "s" : ""}. Une erreur ? Ouvrez « Supprimés », en bas.`);
+  } catch (e) {
+    toastLivret(restaurer ? "Impossible de remettre : " + e.message : "Suppression impossible : " + e.message, true);
+    b.disabled = false;
+  }
+  await charger();
+});
 
 $("films").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-film]");
@@ -578,7 +627,8 @@ async function charger() {
       fetch("/api/etat").then((r) => r.json()),
       fetch("/api/examens").then((r) => r.json()),
     ]);
-    examens = liste;
+    examens = liste.filter((e) => !e.corbeille);
+    examensSupprimes = liste.filter((e) => e.corbeille && !e.ris_id);
     films = await fetch("/api/films").then((r) => r.json());
     demandes = await fetch("/api/demandes").then((r) => r.json());
     $("centre").textContent = et.centre;
@@ -606,6 +656,7 @@ async function charger() {
     afficherVue();
     afficherFilms();
     afficherARelier();
+    afficherSupprimes();
   } catch (err) {
     service("reception", "ko", "Application injoignable");
   }

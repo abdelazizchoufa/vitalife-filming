@@ -126,6 +126,8 @@ RELIER A LA MAIN (film ou examen range nulle part, ou au mauvais endroit)
 - Dossier d'un patient : « Changer » (examen) ou « Changer de dossier » (film) pour corriger.
 - Patient d'un autre jour : choisir la date puis « Chercher dans BMVie ».
 - Si le nom ne ressemble pas, il faut cliquer une deuxieme fois pour confirmer.
+- « Supprimer » enleve de « À classer » un film ou un examen inutile. Une erreur ? « Supprimés », en bas,
+  puis « Remettre ». L'original reste sur le scanner et dans BMPACS.
 
 L'ECRAN
 -------
@@ -140,11 +142,13 @@ L'ECRAN
   (cote, etage, mesure...). L'IA ne les change pas : le medecin relit, corrige ou clique « C'est vu ».
 - Compte rendu : « mots à vérifier » en bas amene a la faute suivante ; « Mot correct » la retient.
 - Avant chaque impression, une fenetre rappelle le patient et ce qui manque. Rien ne part sans « Imprimer ».
+  Le texte part deja dessine et les images a 600 points par pouce : le papier est comme l'ecran.
+  Compter environ 1 a 2 secondes de preparation par page d'images.
 
 IMAGES CIBLEES DEPUIS MYRIAN
 ----------------------------
 1. Dans Myrian (fait par vous ou l'administrateur de Myrian), ajouter une destination DICOM :
-      Nom / AE Title : VITAFILM     Adresse : 192.168.1.148     Port : 11112
+      Nom / AE Title : VITAFILM     Adresse : 192.168.1.149     Port : 11112
 2. Sur ce PC, relancer "configurer" (INSTALLER.cmd) et donner l'adresse IP de Myrian :
    le pare-feu s'ouvre pour cette adresse seulement.
 3. Le radiologue selectionne ses images (ou ses images cles) et les envoie vers VITAFILM.
@@ -162,6 +166,8 @@ PLACER LES IMAGES DANS LE LIVRET (ecran du compte rendu)
 - Pages : deplacer, dupliquer, supprimer, ajouter. Une page vide n'est pas imprimee.
 - Annuler (ou Ctrl+Z) revient en arriere. « Mise en page automatique » : un film par page.
 - Regler : luminosite, contraste, rotation, recadrage (copie imprimee seulement).
+- Plusieurs images d'un coup : « Régler les images » (tout est coche) ou « Régler » sur une image, puis cocher
+  les autres. Luminosite et contraste vont sur les images cochees ; rotation et cadre : seulement la premiere.
 - Corbeille (icone poubelle) : retire un film ou une image de l'examen ; rien n'est efface,
   « Retirées », sous les images, puis « Remettre ».
 - Un film ou une image qui arrive apres coup est ajoute automatiquement a la fin.

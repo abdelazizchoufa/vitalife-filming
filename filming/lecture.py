@@ -8,6 +8,7 @@ cherche l'examen correspondant. Rien n'est jamais modifie dans l'image.
 Regles :
 - rattachement AUTOMATIQUE seulement si nom ET date de naissance concordent avec
   un seul examen proche dans le temps ;
+- sinon, demande BMVie du jour (ris.chercher_demande) : nom et date a une faute de frappe pres ;
 - sinon simple PROPOSITION, a confirmer par le manipulateur ;
 - un film detache a la main n'est plus jamais rattache automatiquement.
 La validation humaine du livret reste obligatoire avant toute impression.
@@ -36,6 +37,7 @@ FENETRE_H = 12                      # ecart max film / examen pour un rattacheme
 FENETRE_PROPOSITION_J = 15          # au-dela de 12 h : proposition a confirmer, jamais automatique
 SEUIL_SUR = 0.90                    # similarite des noms pour l'automatique
 SEUIL_PROBABLE = 0.75
+JOURS_BMVIE = 4                     # demandes BMVie comparees au film
 MOTS_IGNORES = {"CDM VITALIFE", "VITALIFE", "CDM"}
 
 _DATE = re.compile(r"(\d{2})[/.\-](\d{2})[/.\-](\d{4})")
@@ -160,7 +162,8 @@ def correspondance(film: dict, examens: list[dict]) -> tuple[str | None, str | N
 
 def classer_films(base, dossier_films: Path, dossier_tmp: Path) -> int:
     """Lit les films non encore lus, puis rattache ceux qui concordent. Renvoie le nb de rattachements."""
-    n = 0
+    from .ris import chercher_demande
+    n, demandes = 0, None
     for f in base.films_a_traiter():
         if not f.get("lu_le"):
             try:
@@ -173,7 +176,14 @@ def classer_films(base, dossier_films: Path, dossier_tmp: Path) -> int:
             f = base.film(f["id"])
         if f.get("classement") == "detache":
             continue
-        uid, niveau, motif = correspondance(f, base.examens(500))
+        uid, niveau, motif = correspondance(f, [e for e in base.examens(500) if not e.get("corbeille")])
+        if not uid and not f.get("ris_id") and f.get("classement") != "manuel":
+            demandes = base.demandes(JOURS_BMVIE) if demandes is None else demandes
+            if demandes:
+                d, sure, motif = chercher_demande(f, demandes)
+                if sure:
+                    base.lier_film_demande(f["id"], d["id"])
+                uid, niveau = (f"ris:{d['id']}", "probable") if d else (None, None)
         if (f.get("propose_uid"), f.get("propose_niveau"), f.get("propose_motif")) != (uid, niveau, motif):
             base.proposer_film(f["id"], uid, niveau, motif)
         if niveau == "sur":

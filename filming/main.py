@@ -51,6 +51,13 @@ class RattachementGroupe(BaseModel):
     vers: str | None = None      # StudyInstanceUID, « ris:<demande> » ou rien (detacher)
     utilisateur: str = "manipulateur"
 
+class Suppression(BaseModel):
+    films: list[str] = []
+    examens: list[str] = []
+    restaurer: bool = False
+    utilisateur: str = "manipulateur"
+
+
 class LienDemande(BaseModel):
     ris_id: str | None = None
     utilisateur: str = "manipulateur"
@@ -67,6 +74,13 @@ class CompteRendu(BaseModel):
     medecin: str = ""
     version: int | None = None
     utilisateur: str = ""
+
+class ReglageImage(BaseModel):
+    ref: str
+    reglages: dict | None = None
+
+class ReglagesImages(BaseModel):
+    images: list[ReglageImage]
 
 class ImportCR(BaseModel):
     version: int | None = None
@@ -411,7 +425,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                 pages.append((dossier_films / f["fichier"], f["reglages"]))
             else:
                 refs_page = {c["ref"] for l in pg["lignes"] for c in l["cases"] if c["ref"]}
-                pages.append(compo_mod.composer(pg, {r: image(r) for r in refs_page}))
+                pages.append(lambda dpi, pg=pg, ims={r: image(r) for r in refs_page}: compo_mod.composer(pg, ims, dpi=dpi))
         return pages
 
     def _valider_reglages(r) -> dict | None:
@@ -494,6 +508,22 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
                          f"film={ident}", utilisateur=corps.get("utilisateur") or None)
         return {"ok": True}
 
+    @app.post("/api/a-classer/supprimer")
+    def supprimer_a_classer(s: Suppression):
+        """Retire de « A classer » des films ou des examens qui ne sont dans AUCUN dossier (ou les remet).
+        Rien n'est efface du disque, et l'original reste sur le scanner et dans BMPACS."""
+        fs, es = [base.film(i) for i in s.films], [base.examen(u) for u in s.examens]
+        if not all(fs) or not all(es) or not (fs or es):
+            raise HTTPException(404, "Film ou examen inconnu")
+        if not s.restaurer and (any(f.get("study_uid") or f.get("ris_id") for f in fs) or any(e.get("ris_id") for e in es)):
+            raise HTTPException(409, "Déjà rangé dans un dossier : rien n'a été supprimé.")
+        for table, idents in (("films", s.films), ("examens", s.examens)):
+            for i in idents:
+                base.corbeille(table, i, s.utilisateur, s.restaurer)
+                base.journaliser(f"{table[:-1]}_{'restaure' if s.restaurer else 'supprime'}",
+                                 i if table == "examens" else None, f"{table[:-1]}={i}", utilisateur=s.utilisateur)
+        return {"films": len(fs), "examens": len(es)}
+
     @app.post("/api/ajouts/{ident}/corbeille")
     def corbeille_ajout(ident: int, corps: dict):
         a = base.ajout(ident)
@@ -506,6 +536,16 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         base.journaliser("image_restauree" if restaurer else "image_corbeille", a["study_uid"],
                          f"image Myrian={ident}", utilisateur=corps.get("utilisateur") or None)
         return {"ok": True}
+
+    @app.put("/api/examens/{study_uid}/reglages")
+    def reglages_images(study_uid: str, corps: ReglagesImages):
+        """Regle une ou plusieurs images du dossier d'un coup (tout ou rien)."""
+        _dossier_ou_404(study_uid)
+        connues = {"f:" + f["id"] for f in _films_dossier(study_uid)} | {f"a:{a['id']}" for a in _ajouts_dossier(study_uid)}
+        if not corps.images or any(i.ref not in connues for i in corps.images):
+            raise HTTPException(404, "Image inconnue dans ce dossier.")
+        base.regler_images([(i.ref, _valider_reglages(i.reglages)) for i in corps.images])
+        return {"images": len(corps.images)}
 
     @app.put("/api/films/{ident}/reglages")
     def reglages_film(ident: str, corps: dict):
@@ -587,7 +627,7 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
 
     def _lignes_jour(j: str) -> list[dict]:
         jd = j.replace("-", "")
-        examens = [e for e in base.examens(500)]
+        examens = [e for e in base.examens(500) if not e.get("corbeille")]
         par_ris: dict = {}
         for e in examens:
             if e.get("ris_id"):
@@ -714,14 +754,21 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
     def _imprimer(pdf: bytes, nom_travail: str, plier: bool = False) -> tuple[int, str]:
         """(faces, avertissement). Une seule impression a la fois ; une erreur d'imprimante devient
         un message clair. Finition « livret » : envoi direct a la Konica, plie et agrafe."""
-        from . import imprimante, ipp
+        from . import contours, imprimante, ipp
         if not verrou_impression.acquire(blocking=False):
             raise HTTPException(409, "Une impression est déjà en cours, patientez.")
         try:
+            relire = ""
+            try:  # la Konica perdait des lettres accentuees : le texte part deja dessine
+                pdf = contours.en_contours(pdf)
+            except Exception as exc:
+                logging.getLogger("filming").warning("Texte non converti en traces (%s) : %s", type(exc).__name__, exc)
+                relire = "Un signe du texte n'a pas pu être dessiné : relisez le papier avant de le donner."
             if cfg.finition == "livret" and cfg.imprimante_ip:
                 faces = livret_mod.nb_pages(pdf)
-                return faces, ipp.imprimer(cfg.imprimante_ip, pdf, faces, nom_travail, plier)
-            return imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail=nom_travail), ""
+                avis = ipp.imprimer(cfg.imprimante_ip, pdf, faces, nom_travail, plier)
+                return faces, " ".join(x for x in (avis, relire) if x)
+            return imprimante.imprimer_pdf_a3(pdf, cfg.imprimante, nom_travail=nom_travail), relire
         except imprimante.ErreurImpression as exc:
             raise HTTPException(400, str(exc))
         except Exception as exc:
@@ -757,9 +804,9 @@ def creer_app(cfg: config_mod.Config | None = None, demarrer_suivi: bool = True)
         e = _dossier_ou_404(study_uid)
         cr = base.compte_rendu(study_uid)
         try:
-            pdf = livret_mod.imposer(livret_mod.lecture(base, e, cr, _pages_livret(study_uid), cfg.centre,
-                                                        bool(cr and cr["statut"] == "valide")),
-                                     float(cfg.centre.get("marge_impression_mm", 0)))
+            from .ipp import TAILLE_MAX
+            pdf = livret_mod.pour_impression(base, e, cr, _pages_livret(study_uid), cfg.centre,
+                                             bool(cr and cr["statut"] == "valide"), TAILLE_MAX * 95 // 100)
         except livret_mod.ErreurLivret as exc:
             raise HTTPException(400, str(exc))
         faces, avertissement = _imprimer(pdf, "Livret CT", plier=True)

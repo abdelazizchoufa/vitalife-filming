@@ -82,6 +82,9 @@ def valider(pages, refs_connus: set[str], tolerer_inconnus: bool = False) -> lis
     return out
 
 
+DPI_PAGE = PAGE_L / ((210 - 12) / 25.4)  # finesse d'une page composee pour l'ecran (zone imprimee de 198 mm)
+
+
 def refs(pages: list[dict]) -> list[str]:
     """References placees, dans l'ordre de lecture (avec repetitions eventuelles)."""
     return [c["ref"] for pg in pages for l in pg["lignes"] for c in l["cases"] if c["ref"]]
@@ -108,8 +111,8 @@ def cases(pg: dict):
         y += l["h"]
 
 
-def _placer(im: Image.Image, cl: int, ch: int, mode: str) -> Image.Image:
-    im = im.convert("RGB")
+def _placer(im: Image.Image, cl: int, ch: int, mode: str, couleurs: str = "RGB") -> Image.Image:
+    im = im if im.mode == couleurs else im.convert(couleurs)
     if mode == "remplir":
         e = max(cl / im.width, ch / im.height)
         im = im.resize((max(1, round(im.width * e)), max(1, round(im.height * e))), Image.LANCZOS)
@@ -119,9 +122,14 @@ def _placer(im: Image.Image, cl: int, ch: int, mode: str) -> Image.Image:
     return im.resize((max(1, round(im.width * e)), max(1, round(im.height * e))), Image.LANCZOS)
 
 
-def composer(pg: dict, images: dict, largeur: int = PAGE_L, hauteur: int = PAGE_H, ecart: int = 14) -> Image.Image:
-    """Une page noire ; chaque image centree dans sa case (entiere ou remplissant la case)."""
-    page = Image.new("RGB", (largeur, hauteur), "black")
+def composer(pg: dict, images: dict, largeur: int = PAGE_L, hauteur: int = PAGE_H, ecart: int = 14,
+             dpi: float = 0) -> Image.Image:
+    """Une page noire ; chaque image centree dans sa case (entiere ou remplissant la case).
+    dpi : finesse voulue sur le papier (0 : ecran)."""
+    k = max(1.0, dpi / DPI_PAGE)
+    largeur, hauteur, ecart = round(largeur * k), round(hauteur * k), ecart * k
+    couleurs = "L" if images and all(i.mode == "L" for i in images.values()) else "RGB"
+    page = Image.new(couleurs, (largeur, hauteur))
     for c, x, y, w, h in cases(pg):
         im = images.get(c["ref"]) if c["ref"] else None
         if im is None:
@@ -130,7 +138,7 @@ def composer(pg: dict, images: dict, largeur: int = PAGE_L, hauteur: int = PAGE_
         cl, ch = round(w * largeur - ecart), round(h * hauteur - ecart)
         if cl < 4 or ch < 4:
             continue
-        p = _placer(im, cl, ch, c["mode"])
+        p = _placer(im, cl, ch, c["mode"], couleurs)
         page.paste(p, (x0 + (cl - p.width) // 2, y0 + (ch - p.height) // 2))
     return page
 

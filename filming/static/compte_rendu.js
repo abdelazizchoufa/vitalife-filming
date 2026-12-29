@@ -472,11 +472,11 @@ function numeroter() {
   ajs.forEach((e, i) => { numeros[e.ref] = `Myrian ${i + 1}`; });
 }
 const nomElement = (e) => (e ? numeros[e.ref] || "" : "");
-function srcVignette(e) {
+function srcVignette(e, reglages = e && e.reglages) {
   if (!e) return "";
-  const r = encodeURIComponent(JSON.stringify(e.reglages || {}));
+  const r = encodeURIComponent(JSON.stringify(reglages || {}));
   return e.ref.startsWith("f:")
-    ? (e.reglages ? `/api/films/${encodeURIComponent(e.id)}/rendu.png?taille=320&r=${r}` : `/api/films/${encodeURIComponent(e.id)}/vignette.png`)
+    ? (reglages ? `/api/films/${encodeURIComponent(e.id)}/rendu.png?taille=320&r=${r}` : `/api/films/${encodeURIComponent(e.id)}/vignette.png`)
     : `/api/ajouts/${e.id}/vignette.png?fenetre=${e.fenetre}&r=${r}`;
 }
 const copie = (x) => JSON.parse(JSON.stringify(x));
@@ -544,6 +544,7 @@ function dessinerCompo() {
   $("aide-compo").innerHTML = choisie ? `<span>${nomElement(element(choisie))} : cliquez maintenant la case où mettre cette image (Échap pour annuler).</span>`
     : caseActive ? outilsCase(compo.pages[caseActive.i], caseActive, numPage[caseActive.i])
     : "<span>Glissez une image dans une page. Cliquez une case pour voir ses outils.</span>";
+  $("regler-toutes").hidden = elements().length < 2;
   // Palette : tout ce que l'examen contient
   $("palette").innerHTML = elements().map((e) => {
     const ou = pagesDe[e.ref] ? "Page " + [...pagesDe[e.ref]].join(", ") : "Pas dans le livret";
@@ -699,6 +700,7 @@ $("zone-compo").addEventListener("change", async (ev) => {
 $("compo-page-plus").addEventListener("click", () => modifier((pages) => { pages.push(lignesPreset("4", [])); }));
 $("compo-annuler").addEventListener("click", () => {
   if (!annulations.length) return;
+  if (annulations[annulations.length - 1].reglages) { envoyerReglages(annulations.pop().reglages, false); return; }
   const connus = new Set(elements().map((e) => e.ref));
   compo.pages = annulations.pop();
   compo.pages.forEach((pg) => casesDe(pg).forEach((c) => { if (c.ref && !connus.has(c.ref)) c.ref = null; }));
@@ -729,6 +731,21 @@ async function corbeille(ref, restaurer) {
   if (!r.ok) { message("Opération impossible.", true); return; }
   message(restaurer ? "Image remise, à la fin du livret." : "Image retirée. Pour la remettre : « Retirées », sous les images.");
   await chargerCompo();
+  apercuPlusTard();
+}
+
+// Reglages d'une ou plusieurs images : [{ref, reglages}], enregistres ensemble, annulables ensemble.
+async function envoyerReglages(images, annulable = true) {
+  const connues = images.filter((i) => element(i.ref));
+  const avant = connues.map((i) => ({ ref: i.ref, reglages: element(i.ref).reglages || null }));
+  const r = connues.length ? await fetch(`/api/examens/${encodeURIComponent(uid)}/reglages`, { method: "PUT",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ images: connues }) }).catch(() => null) : null;
+  if (!r || !r.ok) { message("Réglages non enregistrés.", true); await chargerCompo(); $("compo-annuler").disabled = !annulations.length; return; }
+  connues.forEach((i) => { element(i.ref).reglages = i.reglages; });
+  if (annulable) { annulations.push({ reglages: avant }); if (annulations.length > 50) annulations.shift(); }
+  $("compo-annuler").disabled = !annulations.length;
+  if (connues.length > 1) toastLivret(annulable ? `${connues.length} images réglées. « Annuler » pour revenir.` : `${connues.length} images remises comme avant.`);
+  dessinerCompo();
   apercuPlusTard();
 }
 
@@ -828,6 +845,20 @@ function majCurseurs() {
   $("ef-con").value = Math.round((g.contraste || 1) * 100);
   $("ef-lum-v").textContent = $("ef-lum").value + " %";
   $("ef-con-v").textContent = $("ef-con").value + " %";
+  for (const c of $("ef-liste").querySelectorAll("label")) {  // meme formule que l'image imprimee
+    c.querySelector("img").style.filter = c.querySelector("input").checked
+      ? `brightness(${g.luminosite || 1}) contrast(${g.contraste || 1})`
+      : `brightness(${c.dataset.lum}) contrast(${c.dataset.con})`;
+  }
+  const n = cochees().length;
+  $("ef-ok").textContent = n ? `Appliquer aux ${n + 1} images` : "Appliquer";
+  $("ef-toutes").textContent = n && n === $("ef-liste").children.length ? "Aucune" : "Toutes";
+}
+const cochees = () => [...$("ef-liste").querySelectorAll("input:checked")].map((i) => i.value);
+// Luminosite et contraste neutres : rien a enregistrer.
+function sansNeutres(g) {
+  for (const [k, neutre] of [["luminosite", 1], ["contraste", 1], ["rotation", 0]]) if (!g[k] || g[k] === neutre) delete g[k];
+  return Object.keys(g).length ? g : null;
 }
 function montrerCadre() {
   const rc = ed.reglages.recadrage, rect = $("ef-rect");
@@ -836,10 +867,18 @@ function montrerCadre() {
   Object.assign(rect.style, { left: rc[0] * 100 + "%", top: rc[1] * 100 + "%",
     width: (rc[2] - rc[0]) * 100 + "%", height: (rc[3] - rc[1]) * 100 + "%" });
 }
-function ouvrirEditeur(ref) {
+function ouvrirEditeur(ref, toutes = false) {
   const e = element(ref);
   if (!e) return;
   ed = { el: e, reglages: { ...(e.reglages || {}) }, trace: false, traceVisible: false };
+  $("ef-nom").textContent = nomElement(e);
+  const autres = elements().filter((x) => x.ref !== ref);
+  $("ef-autres").hidden = !autres.length;
+  $("ef-liste").innerHTML = autres.map((x) => {
+    const { luminosite, contraste, ...reste } = x.reglages || {};
+    return `<label class="ef-choix" data-lum="${luminosite || 1}" data-con="${contraste || 1}"><img src="${srcVignette(x, sansNeutres(reste))}" alt="">
+      <input type="checkbox" value="${x.ref}" ${toutes ? "checked" : ""}>${nomElement(x)}</label>`;
+  }).join("");
   majCurseurs();
   $("ef-aide").hidden = true;
   rendu(false);
@@ -855,6 +894,13 @@ function changer(cle, v) {
 }
 $("ef-lum").addEventListener("input", (e) => changer("luminosite", e.target.value / 100));
 $("ef-con").addEventListener("input", (e) => changer("contraste", e.target.value / 100));
+$("ef-liste").addEventListener("change", majCurseurs);
+$("ef-toutes").addEventListener("click", () => {
+  const cases = [...$("ef-liste").querySelectorAll("input")], mettre = cases.some((c) => !c.checked);
+  cases.forEach((c) => { c.checked = mettre; });
+  majCurseurs();
+});
+$("regler-toutes").addEventListener("click", () => { if (elements().length) ouvrirEditeur(elements()[0].ref, true); });
 function tourner(q) {
   ed.reglages.rotation = (((ed.reglages.rotation || 0) + q) % 360 + 360) % 360;
   delete ed.reglages.recadrage;  // le cadre est defini dans l'image tournee
@@ -891,12 +937,14 @@ $("ef-cadre").addEventListener("pointerdown", (ev) => {
 });
 $("ef-ok").addEventListener("click", () => {
   const g = ed.reglages;
-  for (const [k, neutre] of [["luminosite", 1], ["contraste", 1], ["rotation", 0]]) if (!g[k] || g[k] === neutre) delete g[k];
+  const { luminosite, contraste } = g;
   const rc = g.recadrage;
   if (rc && (rc[2] - rc[0] < 0.03 || rc[3] - rc[1] < 0.03)) delete g.recadrage;
-  ed.el.reglages = Object.keys(g).length ? g : null;
+  // Les autres images gardent leur propre rotation et leur propre cadre.
+  const images = [{ ref: ed.el.ref, reglages: sansNeutres(g) },
+    ...cochees().map((ref) => ({ ref, reglages: sansNeutres({ ...(element(ref).reglages || {}), luminosite, contraste }) }))];
   $("editeur-film").close();
-  enregistrerReglages(ed.el);
+  envoyerReglages(images);
 });
 
 // --- Historique d'impression ---------------------------------------------------------
